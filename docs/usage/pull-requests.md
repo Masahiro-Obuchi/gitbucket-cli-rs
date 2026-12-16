@@ -59,6 +59,15 @@ HEAD_SHA=$(printf '%s' "$snapshot" | jq -er '.head_commit_id') &&
 git --no-replace-objects diff "$BASE_SHA" "$HEAD_SHA"
 ```
 
+After reviewing the diff, replace the example path and line with a changed line on the new side and write your comment in `review.md`.
+
+```sh
+gb pr comment 42 --file src/lib.rs --line 18 --side new \
+  --base-commit "${BASE_SHA:?}" --commit "${HEAD_SHA:?}" --body-file review.md --web --json
+```
+
+If either saved commit has changed before submission, review the new comparison before posting. See [inline verification and retries](../reference/review-writes.md).
+
 ## Check out and diff
 
 ```sh
