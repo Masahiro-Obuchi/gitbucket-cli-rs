@@ -66,6 +66,14 @@ Primary contracts:
 REST and Web share the bounded transport policy in `src/limits.rs` and `src/api/transport.rs`. Incomplete responses preserve transport causes and known status, and an ambiguous write reports an unverified outcome without retries. The separate Git supervisor applies its deadline through group/job termination and child reaping. See [deadlines and diagnostics](automation.md#http-and-git-deadlines).
 
 
+## Milestone updates
+
+REST is tried first for create/edit/delete. GitBucket 4.44.0 requires a complete replacement for milestone PATCH and restricts REST titles to at most 100 ASCII letters/digits or `-+_.`. `gb` merges the current values before PATCH, and uses JSON `null` to clear description/due date. An ordinary `404`, missing milestone, or permission failure does not trigger Web sign-in. Delete uses REST only; the pinned server treats deleting an already absent milestone as success.
+
+Japanese and space-containing titles are retained exactly. If REST rejects such a title with its known validation response, `gb` confirms the target still exists (or checks the repository's milestone list for creation), then uses the Web route; this can require `GB_USER` / `GB_PASSWORD`. A server that accepts the title over REST needs no Web credentials. Web create/edit results are checked before success is printed; if verification fails, inspect the milestone before retrying.
+
+The Web form trims leading/trailing characters through U+0020 (ASCII controls and space), and accepts only calendar dates. Other Unicode spacing in nonblank titles and descriptions is retained. Content edits are refused before Web authentication if they would trim text or resend an existing due timestamp without an explicit `--due-on` setting/clear. Set that option explicitly or change to a REST-compatible title. State-only Web actions do not resubmit description or due date. A Web date is interpreted by the server's form; if its timezone produces a different instant, verification reports the mismatch instead of success. Concurrent edits can still race between the initial read and replacement; this is not a server-side conditional update.
+
 ## Label API
 
 ### Same-name color updates
