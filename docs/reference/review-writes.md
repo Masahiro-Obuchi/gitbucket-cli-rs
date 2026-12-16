@@ -18,7 +18,9 @@ Use the destination filename for a rename, and the old filename for a deletion. 
 
 Paths must round-trip through GitBucket's form: control characters, backslashes, absolute/dot-segment paths and boundary whitespace are rejected. The 4.44 form trims filenames, so a whitespace-bearing Git path cannot be safely posted by substituting its trimmed name. Bodies normalize CR/CRLF to LF and trim only the server form's boundary characters U+0000 through U+0020; nonempty text is required.
 
-Creation and replies require an open, unmerged PR. `--commit` optionally binds any mutation to a complete saved head SHA; omission fixes the head read at start. Existing IDs must be visible, current inline records whose path/line agrees with that diff. Outdated and file-level records are refused because their original coordinates are not exposed by the read contract.
+Creation and replies require an open, unmerged PR. `--commit` optionally binds any mutation to a complete saved head SHA; omission fixes the head read at start. For a new inline comment, add `--base-commit` alongside `--commit` to [pin both reviewed commits](../usage/pull-requests.md#review-without-switching-branches). A mismatch at startup stops the command before Git fetch, Web login or receipt reservation. The server can still change the comparison between the final check and submission.
+
+Existing IDs must be visible, current inline records whose path/line agrees with that diff. Outdated and file-level records are refused because their original coordinates are not exposed by the read contract.
 
 Writes always use a Cookie session. Existing REST/Web actor verification and explicit `GB_WEB_USER` rules apply; passwords are not persisted. Editing/deleting is restricted to the verified Web actor's own records, and the permission-gated edit form must be readable before submitting. Administrator privileges do not silently widen that CLI rule. Replies can target another author's current record. CommitComment edits/deletes affect the record wherever it is displayed, including other PR/commit views; selected-PR visibility is not exclusive stored membership.
 
