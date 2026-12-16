@@ -8,6 +8,7 @@ Start with [installation and Quick Start](../README.md).
 - [Command examples](usage/commands.md) covers repository selection, repositories, issues, labels, milestones, browser access, the raw REST API, and shell completion.
 - [Pull requests](usage/pull-requests.md) covers creation, editing, discussion, reviews, checkouts, diffs, and merges.
 - [Input and terminal display](usage/input-and-display.md) covers file and stdin input, editors, prompts, and terminal output.
+- [Webhooks](usage/webhook.md) covers repository hook settings and delivery checks.
 
 ## Reference
 

@@ -95,6 +95,9 @@ async fn run_cli() {
         Commands::Issue(args) => {
             cli::issue::run(args, &cli.hostname, &cli.repo, &cli.profile).await
         }
+        Commands::Webhook(args) => {
+            cli::webhook::run(args, &cli.hostname, &cli.repo, &cli.profile).await
+        }
         Commands::Label(args) => {
             cli::label::run(args, &cli.hostname, &cli.repo, &cli.profile).await
         }

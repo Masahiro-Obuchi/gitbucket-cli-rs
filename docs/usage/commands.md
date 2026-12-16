@@ -1,6 +1,6 @@
 # Command examples
 
-Run `gb --help` to see the top-level commands and `gb <command> <subcommand> --help` for accepted options. For sign-in and defaults, see [authentication and configuration](authentication.md). For PR commands and reviews, see [pull requests](pull-requests.md).
+Run `gb --help` to see the top-level commands and `gb <command> <subcommand> --help` for accepted options. For sign-in and defaults, see [authentication and configuration](authentication.md). For PR commands and reviews, see [pull requests](pull-requests.md). For repository hooks and test deliveries, see [webhooks](webhook.md).
 
 | Global option | Purpose |
 | --- | --- |

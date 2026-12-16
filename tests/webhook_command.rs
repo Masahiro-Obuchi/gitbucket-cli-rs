@@ -1,0 +1,231 @@
+mod support;
+use serde_json::{json, Value};
+use support::{
+    gb_cmd::GbTestEnv,
+    mock_http::{spawn_scripted_server, CapturedRequest, ScriptedResponse},
+};
+
+const URL: &str = "https://sensitive:sensitive@example.org/sensitive?sensitive#sensitive";
+fn hook(event: &str) -> Value {
+    json!({"id":7,"events":[event],"config":{"content_type":"json","url":URL,"secret":"sensitive"}})
+}
+fn response(method: &str, path: &str, status: &str, value: Value) -> ScriptedResponse {
+    ScriptedResponse::json(
+        &format!("{method} /bucket/api/v3/repos/a/b/hooks{path} HTTP/1.1"),
+        status,
+        &value.to_string(),
+    )
+}
+fn list(value: Value) -> ScriptedResponse {
+    response("GET", "", "200 OK", value)
+}
+fn view(event: &str) -> Vec<ScriptedResponse> {
+    vec![
+        list(json!([hook(event)])),
+        response("GET", "/7", "200 OK", hook(event)),
+    ]
+}
+fn run(
+    args: &[&str],
+    responses: Vec<ScriptedResponse>,
+    ok: bool,
+) -> (String, Vec<CapturedRequest>) {
+    let env = GbTestEnv::new();
+    let (port, server) = spawn_scripted_server(responses);
+    let out = env
+        .repo_api_command(format!("127.0.0.1:{port}/bucket"), "a/b")
+        .arg("webhook")
+        .args(args)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!stdout.contains("sensitive") && !stderr.contains("sensitive"));
+    assert_eq!(out.status.success(), ok, "{stderr}");
+    (stdout, server.join().unwrap())
+}
+#[test]
+fn reads_only_safe_fields() {
+    assert_eq!(
+        run(&["list", "--json"], vec![list(json!([]))], true)
+            .0
+            .trim(),
+        "[]"
+    );
+    for args in [&["view", "7", "--json"][..], &["view", "7"]] {
+        assert!(run(args, view("push"), true).0.contains("example.org"));
+    }
+    run(
+        &["list", "--json"],
+        vec![response(
+            "GET",
+            "",
+            "403 Forbidden",
+            json!({"message":"sensitive"}),
+        )],
+        false,
+    );
+}
+#[test]
+fn rejects_foreign_id_and_changed_settings() {
+    run(&["delete", "7", "--yes"], vec![list(json!([]))], false);
+    run(&["delete", "7"], view("push"), false);
+    let mut changed = view("push");
+    changed.extend(view("issues"));
+    run(&["delete", "7", "--yes"], changed, false);
+    run(&["edit", "7", "--event", "issues"], view("push"), false);
+    run(&["edit", "7", "--event", "push"], view("push"), true);
+}
+#[test]
+fn edit_preserves_url_and_format() {
+    let mut script = view("push");
+    script.extend(view("push"));
+    script.push(response("PATCH", "/7", "200 OK", hook("issues")));
+    script.extend(view("issues"));
+    let (_, requests) = run(
+        &["edit", "7", "--event", "issues", "--clear-secret"],
+        script,
+        true,
+    );
+    let body: Value = serde_json::from_str(&requests[4].body).unwrap();
+    assert_eq!(body["config"], json!({"url":URL,"content_type":"json"}));
+    assert_eq!(body["events"], json!(["issues"]));
+}
+#[test]
+fn create_checks_saved_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("url");
+    std::fs::write(&path, URL).unwrap();
+    for event in ["push", "issues"] {
+        let mut script = vec![response("POST", "", "200 OK", hook("push"))];
+        script.extend(view(event));
+        run(
+            &["create", "--url-file", path.to_str().unwrap(), "--json"],
+            script,
+            event == "push",
+        );
+    }
+}
+
+#[test]
+fn delete_requires_verified_absence() {
+    for remaining in [json!([]), json!([hook("push")])] {
+        let mut script = view("push");
+        script.extend(view("push"));
+        let mut deleted = response("DELETE", "/7", "204 No Content", Value::Null);
+        deleted.body.clear();
+        script.push(deleted);
+        let absent = remaining == json!([]);
+        script.push(list(remaining));
+        run(&["delete", "7", "--yes", "--json"], script, absent);
+    }
+}
+
+#[test]
+fn refuses_partial_lists_and_detail_mismatch() {
+    let mut partial = list(json!([]));
+    partial
+        .headers
+        .push(("link".into(), "</more>; rel=\"next\"".into()));
+    run(&["list"], vec![partial], false);
+    run(
+        &["view", "7"],
+        vec![
+            list(json!([hook("push")])),
+            response("GET", "/7", "200 OK", hook("issues")),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn disconnected_create_is_unverified() {
+    let env = GbTestEnv::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("url");
+    std::fs::write(&path, URL).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut stream = support::mock_http::accept_with_timeout(&listener);
+        assert_eq!(support::mock_http::read_request(&mut stream).method, "POST");
+    });
+    let out = env
+        .repo_api_command(address.to_string(), "a/b")
+        .args(["webhook", "create", "--url-file", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unverified"));
+}
+
+#[test]
+fn test_requires_explicit_authorization_and_confirmation() {
+    let env = GbTestEnv::new();
+    for flag in ["--web", "--yes"] {
+        let out = env
+            .repo_api_command("127.0.0.1:1", "a/b")
+            .args(["webhook", "test", "--url-file", "-", flag])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(if flag == "--web" {
+                "--yes"
+            } else {
+                "--web"
+            })
+        );
+    }
+}
+
+#[test]
+fn test_sends_once_and_discards_receiver_details() {
+    let env = GbTestEnv::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("url");
+    std::fs::write(&path, URL).unwrap();
+    for (response, ok, expected) in [
+        (json!({"status":202,"body":"sensitive"}), true, "202"),
+        (json!({"status":403,"headers":["sensitive"]}), false, "403"),
+        (json!({"error":"sensitive timeout"}), false, "unverified"),
+    ] {
+        let (port, server) =
+            spawn_scripted_server(support::mock_http::with_verified_web_session(vec![
+                ScriptedResponse::html("POST /bucket/signin HTTP/1.1", "200 OK", "signed in")
+                    .with_header("set-cookie", "JSESSIONID=hook; Path=/; HttpOnly"),
+                ScriptedResponse::json(
+                    "POST /bucket/a/b/settings/hooks/test HTTP/1.1",
+                    "200 OK",
+                    &json!({"url":URL,"response":response}).to_string(),
+                ),
+            ]));
+        let out = env
+            .repo_api_command(format!("127.0.0.1:{port}/bucket"), "a/b")
+            .env("GB_USER", "alice")
+            .env("GB_PASSWORD", "dummy-password")
+            .args([
+                "webhook",
+                "test",
+                "--url-file",
+                path.to_str().unwrap(),
+                "--web",
+                "--yes",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!all.contains("sensitive"));
+        assert_eq!(out.status.success(), ok, "{all}");
+        assert!(all.contains(expected), "{all}");
+        let requests = server.join().unwrap();
+        let form = &requests.last().unwrap().body;
+        assert!(form.contains("ctype=json") && form.contains("token="));
+    }
+}
