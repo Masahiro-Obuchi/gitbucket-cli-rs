@@ -42,7 +42,7 @@ These are confirmed GitBucket **4.44.0** differences, not promises about every s
 | --- | --- | --- |
 | PR title/body/state | Supported by PR PATCH. Content edits send the title and body together. | No Web retry, even with `--web`. Validate returned fields. |
 | PR assignees | Not writable through the verified PR PATCH. | Explicit `--web`; authenticate before REST fields in mixed edits. Verify each delta through Issue GET. |
-| Issue labels | Dedicated additive POST and individual DELETE supported. | No Web. Check additions exist before metadata, preserve unrelated labels, verify each mutation. |
+| Issue and PR labels | Dedicated additive POST and individual DELETE supported. | No Web. Check additions exist before metadata, preserve unrelated labels, verify each mutation. |
 | Issue metadata/state | Issue PATCH absent in 4.44; behavior on other instances remains unknown until requested. | Initially readable target required before a 404 fallback. Preflight forms and referenced targets, then verify fields after each form. Lifecycle never substitutes comment creation. |
 | Milestones | REST supported; 4.44 restricts titles to a narrow ASCII set. Replacement requests require all retained fields. | Only the confirmed title restriction permits supplementation. Preserve/reject date/whitespace constraints before writes, verify content before changing state. |
 | Repository label color | Same-name REST PATCH rejected with 422 in 4.44. Rename supported with complete name/color. | Only explicit `--web` after that rejection. Prepare and validate the numeric-ID form first; verify unchanged ID and stored color. |

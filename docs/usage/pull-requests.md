@@ -29,12 +29,13 @@ The target repository's default branch is used when `--base` is omitted. An infe
 
 ```sh
 gb pr edit 42 --title 'Update the report' --body-file report.md
+gb pr edit 42 --add-label reviewed --remove-label reviewing
 gb pr edit 42 --add-assignee alice --web
 gb pr close 42
 gb pr reopen 42
 ```
 
-Title, body, and state use the PR REST endpoint. Assignee changes require explicit `--web` and verified Web authentication. A combined edit verifies the steps separately and reports partial or uncertain outcomes. See [Web operation routes](../reference/gitbucket-compatibility.md#web-operations).
+Title, body, and state use the PR REST endpoint. Label changes use REST and preserve unrelated labels. Create missing [labels](commands.md#label-commands) first. Assignee changes require explicit `--web` and verified Web authentication. Combined edits apply title and body first, then labels, then assignees. If a step fails, inspect the PR before retrying. Earlier changes can remain in place. See [Web operation routes](../reference/gitbucket-compatibility.md#web-operations).
 
 ## Discussion and review comments
 

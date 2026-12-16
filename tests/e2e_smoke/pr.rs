@@ -380,3 +380,59 @@ fn e2e_pr_commands_cannot_modify_an_ordinary_issue_or_its_comments() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires the pinned Docker GitBucket fixture"]
+fn e2e_pr_labels_and_identified_discussion_edit() {
+    let temp = tempdir().unwrap();
+    login(temp.path());
+    let (number, _, _) = create_live_pr_fixture(temp.path(), "pr-metadata");
+    let number = number.to_string();
+    let run = |args: &[&str]| gb_output_with_env(temp.path(), temp.path(), args);
+    let label = format!("reviewed-{}", unique_suffix());
+    run(&["label", "create", &label, "--color", "123abc"]);
+    let labels = || {
+        let path = format!(
+            "repos/{}/issues/{number}/labels",
+            required_env("GB_E2E_REPO")
+        );
+        serde_json::from_str::<Vec<Value>>(&run(&["api", &path])).unwrap()
+    };
+    run(&["pr", "edit", &number, "--add-label", &label]);
+    assert!(labels().iter().any(|item| item["name"] == label));
+    run(&["pr", "edit", &number, "--remove-label", &label]);
+    assert!(!labels().iter().any(|item| item["name"] == label));
+    let created: Value = serde_json::from_str(&run(&[
+        "pr", "comment", &number, "--body", "original", "--json",
+    ]))
+    .unwrap();
+    let id = created["id"].as_u64().unwrap().to_string();
+    add_pr_comment(temp.path(), number.parse().unwrap(), "newer comment");
+    let body = "更新 **済み**\n\nsecond line";
+    let edited: Value = serde_json::from_str(&run(&[
+        "pr",
+        "comment",
+        "edit",
+        &number,
+        "--kind",
+        "discussion",
+        "--id",
+        &id,
+        "--body",
+        body,
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(edited["comment_id"], created["id"]);
+    assert_eq!(edited["author"], required_env("GB_E2E_USER"));
+    assert_eq!(edited["body"], body);
+    let path = format!(
+        "repos/{}/issues/{number}/comments",
+        required_env("GB_E2E_REPO")
+    );
+    let rows: Vec<Value> = serde_json::from_str(&run(&["api", &path])).unwrap();
+    assert!(rows
+        .iter()
+        .any(|row| row["id"] == created["id"] && row["body"] == body));
+    assert!(rows.iter().any(|row| row["body"] == "newer comment"));
+}
