@@ -14,6 +14,7 @@ pub mod milestone;
 pub(crate) mod parse;
 pub mod pr;
 pub mod repo;
+pub mod webhook;
 
 use clap::{Parser, Subcommand};
 
@@ -74,6 +75,8 @@ pub enum Commands {
     Issue(issue::IssueArgs),
     /// Work with labels
     Label(label::LabelArgs),
+    /// Manage repository webhooks
+    Webhook(webhook::WebhookArgs),
     /// Work with milestones
     Milestone(milestone::MilestoneArgs),
     /// Work with pull requests

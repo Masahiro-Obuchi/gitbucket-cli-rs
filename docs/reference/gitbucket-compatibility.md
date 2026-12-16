@@ -8,6 +8,7 @@ All REST paths below are relative to `/api/v3/repos/{owner}/{repo}`.
 
 | Operation | Observed server contract | Consequence for the CLI |
 | --- | --- | --- |
+| [Repository webhooks](../usage/webhook.md) | REST settings use `/hooks`. The owner Web test sends a sample push to the supplied URL. | Verify live events at the receiver. Historical delivery listing and replay remain unsupported. |
 | Issue and PR list pagination | Fixed 25-row pages, ignores per_page, no Link; Issues excludes PRs | Traverse the PR and Issue collections separately; no Issue-list recovery for PRs |
 | Discussion comment collection | Returns all comments even with page=2 and per_page=1 | Do not apply fixed-page probing to comment counts |
 | Fork PR ownership | Collection reports the base repository as the fork head; canonical detail reports the actual fork | Verify candidates and JSON metadata with canonical detail |
