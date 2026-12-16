@@ -127,6 +127,18 @@ Argument errors report the error kind without echoing raw argument values. Norma
 
 Runtime errors retain their existing `code`, optional `cause`, HTTP `status`, mutation `outcome` and per-operation metadata. `exit_code` is the CLI status, not a child process status. Messages and diagnostic operation/actor strings are bounded and redact configured environment credentials and an explicit login token. Transport/Git adapters keep their existing additional redaction. Invalid configuration TOML is reported without echoing source lines. Original API data on successful stdout is not filtered or rewritten by error redaction. Login tokens from stdin or prompts are available to the final reporter; known credentials are also redacted from runtime errors in normal text mode.
 
+### PR results and recovery
+
+For [PR commands](../usage/pull-requests.md), use `--json` for results and `--json-errors` for failures. Check the exit status before consuming stdout. These examples show selected fields only.
+
+| Case | Exit | Output | Next step |
+| --- | --- | --- | --- |
+| Fetch succeeded | 0 | stdout contains `repository`, `pr_number`, `base_commit_id`, `head_commit_id` and `verified: true` | Keep the pair together for review. |
+| Discussion edit verified | 0 | stdout includes `{"status":"verified","kind":"discussion","comment_id":123,"verification":{"target":true,"author":true,"body":true}}` | Protect the result because it includes the saved body. |
+| Invalid PR number syntax | 2 | stderr includes `{"error":{"code":"invalid_arguments","exit_code":2}}` | Correct the arguments. |
+| Partially completed edit | 1 | stderr lists steps in `error.operations` with statuses such as `succeeded`, `failed` and `not_attempted` | Read the current state before applying remaining changes. |
+| Unconfirmed inline submission | 1 | stderr includes `{"error":{"outcome":"unverified"}}` | Keep the [retry record](review-writes.md#retry-records) and inspect the PR before retrying. |
+
 ### Prompts, subprocesses and exit status
 
 With JSON errors enabled, interactive input returns `input_required` with `cause: interactive_input_disabled`, exit 1, before invoking a prompt. Supply the required options and explicit confirmations (`--yes` where supported). A Web sign-in returns `web_password_required` when it has neither `GB_PASSWORD` nor a readable stored password and cannot prompt. Supply `GB_PASSWORD` for the authorized operation or save a password using `gb auth web-login` in a terminal. Explicit `gb api --input -` stdin reading remains available and cancellable.
