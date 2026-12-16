@@ -7,7 +7,7 @@ gb pr comment list 42 --kind review --no-pager
 gb pr comment list 42 --kind discussion --json
 ```
 
-`--kind all` is the default for comment lists and for PR view with `--comments`. `--kind discussion` selects ordinary discussion. `--kind review` selects visible file/line and whole-commit comments. `--edit-last` continues to edit only ordinary discussion comments. A comment mutation does not accept the read filter. [Inline writes](review-writes.md) use separate explicit position/ID arguments; the read filter does not authorize a mutation.
+`--kind all` is the default for comment lists and for PR view with `--comments`. `--kind discussion` selects ordinary discussion. `--kind review` selects visible file/line and whole-commit comments. `--edit-last` continues to edit only ordinary discussion comments. For edits by ID, select [ordinary discussion](../usage/pull-requests.md#discussion-and-review-comments) with `--kind discussion` or an inline record with `--kind inline`. [Inline writes](review-writes.md) use separate explicit position/ID arguments; the read filter does not authorize a mutation.
 
 | Source | Reader | Credentials |
 | --- | --- | --- |
