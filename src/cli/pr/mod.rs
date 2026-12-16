@@ -162,6 +162,17 @@ pub enum PrCommand {
         /// PR number
         number: u64,
     },
+    /// Fetch the saved base and head commits without checking out a branch
+    #[command(
+        after_long_help = "Requires a local Git repository. Updates Git objects and private refs under refs/gb/pr-targets/. Verifies both commits without guaranteeing full history in shallow clones."
+    )]
+    Fetch {
+        /// PR number
+        number: u64,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// View the diff of a pull request
     #[command(
         after_long_help = "Requires a local Git repository. Compares the saved base and head. See docs/reference/pull-request-snapshots.md."
@@ -408,6 +419,9 @@ pub async fn run(
         }
         PrCommand::Checkout { number } => {
             checkout::checkout(cli_hostname, cli_repo, cli_profile, number).await
+        }
+        PrCommand::Fetch { number, json } => {
+            worktree::fetch(cli_hostname, cli_repo, cli_profile, number, json).await
         }
         PrCommand::Diff { number, no_pager } => {
             worktree::diff(cli_hostname, cli_repo, cli_profile, number, no_pager).await

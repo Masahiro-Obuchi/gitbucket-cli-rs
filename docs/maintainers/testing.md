@@ -80,3 +80,12 @@ cargo +1.88.0 package --locked --offline
 The MSRV matrix compiles all targets/features on native Linux x86-64, macOS x86-64 and arm64, and Windows x86-64 runners. On Linux it runs the ordinary suite and verifies the source package. The macOS and Windows MSRV jobs also run package-selection tests. Docker E2E runs in its own stable-Rust workflow.
 
 Verify dependency updates on stable and the declared minimum. To raise the minimum, update `package.rust-version`, the workflow toolchain, the README prerequisites, and this section together. Check the release targets and document the version change in the release notes.
+
+## Saved PR commit tests
+
+- `domain/pull_request.rs`: validated immutable `CommitId` and the comparison identity `PullRequestSnapshot`.
+- `application/pull_request.rs`: resolve a numbered PR, reject another number or base repository, validate saved SHAs and distinguish canonical repository metadata from the collection's untrustworthy fork metadata.
+- `git/snapshot.rs`: obtain and verify Git objects, apply existing scoped Git authentication and retain verified objects under private refs.
+- CLI: fetch output, checkout safety/provenance, diff formatting and common output/pager use.
+
+Live root and `/gitbucket` fixtures exercise closed branch reuse/deletion, merged branch reuse, and deleted forks. The deleted-fork contract reads the 200/empty response directly, verifies the collection's saved head SHA and the advertised PR ref, then restores diff and checkout through the CLI. Local Git regressions additionally cover force-push, shallow clones, offline sources, replacement refs, binary/rename/large patches, terminal paging, authenticated fetch boundaries and unchanged checkout safeguards.
