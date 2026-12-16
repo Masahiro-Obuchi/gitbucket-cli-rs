@@ -348,3 +348,140 @@ fn pr_merge_accepts_gitbucket_enveloped_response() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Merged pull request #9"));
 }
+
+#[test]
+fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
+    const LIST: &str = "GET /api/v3/repos/alice/project/issues/5/comments?per_page=100 HTTP/1.1";
+    let list = |author: &str, body: &str| {
+        ScriptedResponse::json(
+            LIST,
+            "200 OK",
+            &serde_json::json!([{"id":12,"user":{"login":author},"body":body}]).to_string(),
+        )
+    };
+    let desired = " Edited\n";
+    for case in [
+        "success",
+        "noop",
+        "wrong user",
+        "absent",
+        "unknown",
+        "wrong body",
+        "changed author",
+        "lost response",
+        "read failure",
+        "both failed",
+    ] {
+        let env = GbTestEnv::new();
+        let mut frames = vec![
+            pr(5),
+            ScriptedResponse::json(
+                "GET /api/v3/user HTTP/1.1",
+                "200 OK",
+                r#"{"login":"alice"}"#,
+            ),
+        ];
+        match case {
+            "wrong user" => frames.push(list("bob", "old")),
+            "absent" => frames.push(ScriptedResponse::json(LIST, "200 OK", "[]")),
+            "unknown" => frames.push(ScriptedResponse::json(
+                LIST,
+                "200 OK",
+                r#"[{"id":12,"body":"old"}]"#,
+            )),
+            "noop" => frames.extend([list("alice", desired), list("alice", desired)]),
+            _ => {
+                frames.extend([list("alice", "old"), list("alice", "old")]);
+                let status = if matches!(case, "lost response" | "both failed") {
+                    "502 Bad Gateway"
+                } else {
+                    "200 OK"
+                };
+                frames.push(ScriptedResponse::json(
+                    "PATCH /api/v3/repos/alice/project/issues/comments/12 HTTP/1.1",
+                    status,
+                    r#"{"id":12,"user":{"login":"alice"}}"#,
+                ));
+                frames.push(match case {
+                    "wrong body" => list("alice", "Edited"),
+                    "changed author" => list("bob", desired),
+                    "read failure" | "both failed" => {
+                        ScriptedResponse::json(LIST, "403 Forbidden", "{}")
+                    }
+                    _ => list("alice", desired),
+                });
+            }
+        }
+        let (port, server) = spawn_scripted_server(frames);
+        let output = env
+            .repo_api_command(format!("127.0.0.1:{port}"), "alice/project")
+            .args([
+                "pr",
+                "comment",
+                "edit",
+                "5",
+                "--kind",
+                "discussion",
+                "--id",
+                "12",
+                "--body",
+                desired,
+                "--json",
+                "--json-errors",
+            ])
+            .output()
+            .unwrap();
+        let requests = server.join().unwrap();
+        if requests.len() == 6 {
+            assert_eq!(
+                serde_json::from_str::<Value>(&requests[4].body).unwrap()["body"],
+                desired
+            );
+        }
+        if matches!(case, "success" | "noop" | "lost response") {
+            assert!(
+                output.status.success(),
+                "{case}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                serde_json::json!({
+                    "status":"verified","action":"edit","repository":"alice/project","pr_number":5,"comment_id":12,
+                    "author":"alice","kind":"discussion","body":desired,"verification":{"target":true,"author":true,"body":true}
+                })
+            );
+        } else {
+            assert!(!output.status.success(), "{case}");
+            let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
+            if requests.len() == 6 {
+                assert_eq!(error["error"]["outcome"], "unverified", "{error}");
+                if case == "both failed" {
+                    assert_eq!(error["error"]["status"], 502, "{error}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn discussion_edit_rejects_inline_options_and_stays_edit_only() {
+    for (action, kind, extra) in [
+        ("edit", "discussion", vec!["--web"]),
+        ("edit", "discussion", vec!["--commit", "abc"]),
+        ("edit", "inline", vec![]),
+        ("reply", "discussion", vec!["--web"]),
+        ("delete", "discussion", vec!["--web"]),
+    ] {
+        let output = GbTestEnv::new()
+            .command()
+            .args(["pr", "comment", action, "5", "--kind", kind, "--id", "12"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        if action == "edit" && kind == "discussion" {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("only valid for inline edits"));
+        }
+    }
+}

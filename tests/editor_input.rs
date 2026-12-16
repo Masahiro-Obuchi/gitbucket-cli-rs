@@ -143,6 +143,54 @@ mod terminal {
     }
 
     #[test]
+    fn discussion_editor_seeds_selected_id_and_refuses_concurrent_edits() {
+        let env = GbTestEnv::new();
+        let list = |body: &str| {
+            response(
+                "GET",
+                "repos/alice/project/issues/1/comments?per_page=100",
+                json!([
+                    {"id":3,"body":body,"user":{"login":"alice"}},
+                    {"id":4,"body":"latest","user":{"login":"alice"}}
+                ]),
+            )
+        };
+        let (port, server) = spawn_scripted_server(vec![
+            response(
+                "GET",
+                "repos/alice/project/pulls/1",
+                json!({"number":1,"title":"PR","state":"open"}),
+            ),
+            response("GET", "user", json!({"login":"alice"})),
+            list("selected"),
+            list("changed"),
+        ]);
+        let mut command = env.repo_api_command(format!("127.0.0.1:{port}"), "alice/project");
+        command.args([
+            "pr",
+            "comment",
+            "edit",
+            "1",
+            "--kind",
+            "discussion",
+            "--id",
+            "3",
+            "--editor",
+        ]);
+        let log = env.path().join("editor");
+        editor::configure(&mut command, &log, "new comment", "write");
+        let output = editor::run(&mut command);
+        assert_failure(&output);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("changed during editing"));
+        assert_eq!(
+            std::fs::read_to_string(log.with_extension("seed")).unwrap(),
+            "selected"
+        );
+        editor::assert_cleaned(&log);
+        assert_eq!(server.join().unwrap().len(), 4);
+    }
+
+    #[test]
     fn editor_comments_preload_only_the_authenticated_users_latest_comment() {
         for kind in ["issue", "pr"] {
             for edit in [false, true] {
