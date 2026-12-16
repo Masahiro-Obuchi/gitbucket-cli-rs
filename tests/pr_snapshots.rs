@@ -61,6 +61,10 @@ impl Fixture {
     }
 
     fn run(&self, payload: Value, command: &str) -> Output {
+        self.run_with_args(payload, command, &[])
+    }
+
+    fn run_with_args(&self, payload: Value, command: &str, args: &[&str]) -> Output {
         let (port, server) = spawn_scripted_server(vec![ScriptedResponse::json(
             "GET /api/v3/repos/alice/project/pulls/7 HTTP/1.1",
             "200 OK",
@@ -70,7 +74,8 @@ impl Fixture {
             .env
             .repo_api_command(format!("127.0.0.1:{port}"), "alice/project");
         cmd.current_dir(&self.local)
-            .args(["--json-errors", "pr", command, "7"]);
+            .args(["--json-errors", "pr", command, "7"])
+            .args(args);
         if command == "diff" {
             cmd.arg("--no-pager");
         }
@@ -95,6 +100,15 @@ fn moving_branches_never_replace_the_saved_open_closed_or_merged_comparison() {
         run_git(&f.source, &["push", "origin", "main"]);
         let mut payload = f.payload(state);
         payload["merged"] = json!(merged);
+        let output = f.run_with_args(payload.clone(), "fetch", &["--json"]);
+        assert_success(&output);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            json!({
+                "repository":"alice/project", "pr_number":7, "base_commit_id":f.base,
+                "head_commit_id":f.head, "verified":true
+            })
+        );
         let output = f.run(payload, "diff");
         assert_success(&output);
         let diff = String::from_utf8_lossy(&output.stdout);
@@ -117,6 +131,10 @@ fn retained_pr_ref_recovers_a_deleted_or_force_pushed_head_in_a_shallow_clone() 
         if delete {
             run_git(&f.source, &["push", "origin", "--delete", "feature"]);
         }
+        let mut payload = f.payload("closed");
+        payload["head"]["repo"] = Value::Null;
+        assert_success(&f.run(payload, "fetch"));
+        assert!(git_output(&f.local, &["diff", &f.base, &f.head]).contains("+original PR change"));
         let output = f.run(f.payload("closed"), "checkout");
         assert_success(&output);
         assert!(String::from_utf8_lossy(&output.stdout).contains(&f.head));
@@ -165,6 +183,9 @@ fn unavailable_or_invalid_snapshots_never_print_a_current_tip_or_saved_text_diff
     for invalid in [Value::Null, json!("HEAD"), json!("1".repeat(40))] {
         let mut payload = f.payload("closed");
         payload["head"]["sha"] = invalid;
+        let fetch = f.run_with_args(payload.clone(), "fetch", &["--json"]);
+        assert_failure(&fetch);
+        assert!(fetch.stdout.is_empty());
         payload["diff_url"] = json!("/wrong.diff?token=must-not-leak");
         let output = f.run(payload, "diff");
         assert_failure(&output);
@@ -471,7 +492,46 @@ fn retained_local_objects_remain_usable_when_fetch_sources_disappear() {
     assert_success(&f.run(f.payload("closed"), "diff"));
     let moved = f.env.path().join("offline.git");
     fs::rename(&f.remote, &moved).unwrap();
+    let fetch = f.run(f.payload("closed"), "fetch");
+    assert_success(&fetch);
+    let text = String::from_utf8(fetch.stdout).unwrap();
+    assert!(text.contains(&format!("Base: {}", f.base)));
+    assert!(text.contains(&format!("Head: {}", f.head)));
     let output = f.run(f.payload("closed"), "checkout");
     assert_success(&output);
     assert_eq!(git_output(&f.local, &["rev-parse", "HEAD"]), f.head);
+}
+
+#[test]
+fn fetch_from_fork_preserves_dirty_worktree_index_and_public_refs() {
+    let f = Fixture::new(false);
+    let upstream = f.env.path().join("upstream.git");
+    init_bare_repo(&upstream);
+    run_git(&f.source, &["push", upstream.to_str().unwrap(), "main"]);
+    let mut payload = f.payload("open");
+    payload["base"]["repo"]["clone_url"] =
+        json!(url::Url::from_directory_path(upstream).unwrap().as_str());
+    payload["head"]["repo"]["full_name"] = json!("bob/project");
+    run_git(&f.remote, &["tag", "remote-tag", &f.head]);
+    fs::write(f.local.join("README.md"), "staged").unwrap();
+    run_git(&f.local, &["add", "README.md"]);
+    fs::write(f.local.join("README.md"), "unstaged").unwrap();
+    fs::write(f.local.join("untracked"), "keep").unwrap();
+    fs::write(f.local.join(".git/FETCH_HEAD"), "previous fetch").unwrap();
+    let state = || {
+        (
+            git_output(&f.local, &["symbolic-ref", "HEAD"]),
+            git_output(&f.local, &["rev-parse", "HEAD"]),
+            git_output(
+                &f.local,
+                &["for-each-ref", "refs/heads", "refs/remotes", "refs/tags"],
+            ),
+            [".git/index", ".git/FETCH_HEAD", "README.md", "untracked"]
+                .map(|path| fs::read(f.local.join(path)).unwrap()),
+        )
+    };
+    let before = state();
+    assert_success(&f.run(payload, "fetch"));
+    assert_eq!(state(), before);
+    assert!(git_output(&f.local, &["diff", &f.base, &f.head]).contains("+original PR change"));
 }
