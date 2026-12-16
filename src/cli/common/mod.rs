@@ -1,6 +1,7 @@
 mod auth;
 mod context;
 mod edit_values;
+pub(crate) mod labels;
 mod repo_resolution;
 mod web;
 

@@ -114,6 +114,12 @@ pub enum PrCommand {
         /// Compose body in GB_EDITOR, VISUAL, EDITOR or the default editor (terminal only)
         #[arg(long, short = 'e', conflicts_with_all = ["body", "body_file"])]
         editor: bool,
+        /// Add existing label name (repeatable or comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        add_label: Vec<String>,
+        /// Remove label name (repeatable or comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        remove_label: Vec<String>,
         /// Add assignee username (repeatable or comma-separated)
         #[arg(long = "add-assignee", value_delimiter = ',')]
         add_assignee: Vec<String>,
@@ -123,7 +129,7 @@ pub enum PrCommand {
         /// Update PR state (open or closed)
         #[arg(long, value_parser = ["open", "closed"], ignore_case = true)]
         state: Option<String>,
-        /// Permit GitBucket Web UI assignee changes (title/body/state use REST)
+        /// Permit GitBucket Web UI assignee changes (title/body/state/labels use REST)
         #[arg(long)]
         web: bool,
     },
@@ -410,6 +416,8 @@ pub async fn run(
             body,
             body_file,
             editor,
+            add_label,
+            remove_label,
             add_assignee,
             remove_assignee,
             state,
@@ -423,6 +431,8 @@ pub async fn run(
                     number,
                     title,
                     body: super::input::body(body, body_file, editor).await?,
+                    add_labels: super::common::labels::nonempty_label_names(add_label),
+                    remove_labels: super::common::labels::nonempty_label_names(remove_label),
                     add_assignees: normalize_str_vec(add_assignee),
                     remove_assignees: normalize_str_vec(remove_assignee),
                     state,

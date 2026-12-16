@@ -12,6 +12,8 @@ pub(in crate::cli::pr) struct EditRequest {
     pub number: u64,
     pub title: Option<String>,
     pub body: crate::cli::input::BodyInput,
+    pub add_labels: Vec<String>,
+    pub remove_labels: Vec<String>,
     pub add_assignees: Vec<String>,
     pub remove_assignees: Vec<String>,
     pub state: Option<String>,
@@ -24,6 +26,8 @@ impl EditRequest {
             number,
             title: None,
             body: None.into(),
+            add_labels: vec![],
+            remove_labels: vec![],
             add_assignees: vec![],
             remove_assignees: vec![],
             state: Some(state.into()),
@@ -70,7 +74,13 @@ pub(super) async fn apply_edit(
     cli_profile: &Option<String>,
     request: EditRequest,
 ) -> Result<PullRequest> {
-    if request.title.is_none()
+    let labels = crate::cli::common::labels::LabelChanges::new(
+        "PR",
+        request.add_labels,
+        request.remove_labels,
+    )?;
+    if labels.is_empty()
+        && request.title.is_none()
         && request.body.is_none()
         && request.add_assignees.is_empty()
         && request.remove_assignees.is_empty()
@@ -145,13 +155,19 @@ pub(super) async fn apply_edit(
     let mut progress = crate::operation::Progress::default();
     let rest_step = (!update.is_empty())
         .then(|| progress.plan("pr.title_body_state", crate::operation::Route::Rest));
+    let label_plan = if labels.is_empty() {
+        None
+    } else {
+        labels.preflight(&ctx).await?;
+        Some(labels.plan(&ctx, request.number, &mut progress).await?)
+    };
     let assignee_step = assignees
         .as_ref()
         .map(|_| progress.plan("pr.assignees", crate::operation::Route::Web));
     // Preflight permission/auth before a mixed edit changes any REST fields.
     let session = if assignees.is_some() {
         if !request.web {
-            return Err(GbError::Other("PR assignee changes require --web to permit GitBucket Web UI authentication. No changes were applied; title/body/state alone use REST without --web.".into()));
+            return Err(GbError::Other("PR assignee changes require --web to permit GitBucket Web UI authentication. No changes were applied; title/body/state/labels alone use REST without --web.".into()));
         }
         if let Some((issue, next)) = &assignees {
             crate::cli::common::preflight_assignees(&ctx.client, issue, next)
@@ -178,6 +194,13 @@ pub(super) async fn apply_edit(
                     .update_pull_request(&ctx.owner, &ctx.repo, request.number, &update),
                 |updated| async {
                     verify_rest_update(&updated, &current, &update)?;
+                    if label_plan.is_some() {
+                        let stored =
+                            super::super::target::require_pull_request(&ctx, request.number)
+                                .await?;
+                        verify_rest_update(&stored, &current, &update)?;
+                        return Ok(stored);
+                    }
                     Ok(updated)
                 },
             )
@@ -185,6 +208,10 @@ pub(super) async fn apply_edit(
     } else {
         current.clone()
     };
+
+    if let Some(plan) = label_plan {
+        plan.execute(&ctx, request.number, &mut progress).await?;
+    }
 
     if let (Some((issue, next)), Some(session), Some(step)) = (assignees, session, assignee_step) {
         progress

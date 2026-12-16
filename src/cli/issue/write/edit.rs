@@ -79,7 +79,11 @@ pub(in crate::cli::issue) async fn edit(
         .body
         .resolve(current.body.as_deref().unwrap_or_default())
         .await?;
-    let labels = super::labels::LabelChanges::new(request.add_labels, request.remove_labels)?;
+    let labels = crate::cli::common::labels::LabelChanges::new(
+        "Issue",
+        request.add_labels,
+        request.remove_labels,
+    )?;
     labels.preflight(&ctx).await?;
 
     let assignees = if request.add_assignees.is_empty() && request.remove_assignees.is_empty() {
