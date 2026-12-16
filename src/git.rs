@@ -26,6 +26,7 @@ fn git_command() -> Command {
         .env_remove(TOKEN_ENV)
         .env_remove("GB_TOKEN")
         .env_remove("GB_PASSWORD")
+        .env_remove("GB_WEB_COOKIE")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_TRACE_REDACT", "1");
     command

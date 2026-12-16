@@ -25,11 +25,17 @@ pub(super) struct Request {
     editor: bool,
     commit: Option<String>,
     base_commit: Option<String>,
+    receipt_out: Option<PathBuf>,
     request_id: Option<String>,
     json: bool,
 }
 
 impl Request {
+    pub fn with_receipt(mut self, path: Option<PathBuf>) -> Self {
+        self.receipt_out = path;
+        self
+    }
+
     pub fn identified(
         target: ReviewTargetArgs,
         action: Action,
@@ -48,6 +54,7 @@ impl Request {
             editor,
             commit: target.commit,
             base_commit: None,
+            receipt_out: None,
             request_id,
             json: target.json,
         }
@@ -71,6 +78,7 @@ impl Request {
             editor: args.editor,
             commit: args.commit,
             base_commit: args.base_commit,
+            receipt_out: args.receipt_out,
             request_id: args.request_id,
             json: args.json,
         })
@@ -217,7 +225,10 @@ pub(super) async fn run(
                         .ok_or_else(|| invalid("Missing verified diff snippet."))?,
                     body.as_deref().unwrap_or_default(),
                     target,
-                    request.request_id.as_deref(),
+                    (
+                        request.request_id.as_deref(),
+                        request.receipt_out.as_deref(),
+                    ),
                 )
                 .await?
         }
@@ -249,6 +260,51 @@ pub(super) async fn run(
         if let Some(row) = &result.review {
             println!("URL: {}", row.html_url);
         }
+    }
+    Ok(())
+}
+
+pub(super) async fn reconcile(
+    host: &Option<String>,
+    repo: &Option<String>,
+    profile: &Option<String>,
+    number: u64,
+    receipt: PathBuf,
+    body_file: PathBuf,
+    json: bool,
+) -> Result<()> {
+    use crate::config::review_receipt::{digest, Handoff};
+    let input = crate::cli::input::body(None, Some(body_file), false).await?;
+    let body = normalized_body(&crate::cli::input::comment(input).await?)?;
+    let handoff = Handoff::load(&receipt, &body)?;
+    let ctx = RepoContext::resolve(host, repo, profile)?;
+    let instance = ctx.client.web_url("");
+    if handoff.number != number
+        || handoff.repository != format!("{}/{}", ctx.owner, ctx.repo)
+        || handoff.instance_hash != digest(&instance)?
+    {
+        return Err(invalid(
+            "Receipt does not match selected instance, repository or PR.",
+        ));
+    }
+    let saved = load_saved_pull_request(&ctx.client, &ctx.owner, &ctx.repo, number).await?;
+    if saved.snapshot.base.as_str() != handoff.base || saved.snapshot.head.as_str() != handoff.head
+    {
+        return Err(invalid("Saved comparison differs from receipt."));
+    }
+    let session = crate::api::web::GitBucketWebSession::existing(instance, &handoff.actor).await?;
+    let writer = Writer {
+        client: &ctx.client,
+        session: &session,
+        owner: &ctx.owner,
+        repo: &ctx.repo,
+        snapshot: &saved.snapshot,
+    };
+    let result = writer.reconcile(handoff, &body).await?;
+    if json {
+        crate::output::print_json(&result)?;
+    } else {
+        println!("✓ Verified {} on PR #{}", result.identity, number);
     }
     Ok(())
 }

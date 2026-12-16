@@ -49,7 +49,10 @@ pub(super) async fn clone(
         Some(auth) => auth.command(&clone_url)?,
         None => {
             let mut command = std::process::Command::new("git");
-            command.env_remove("GB_TOKEN").env_remove("GB_PASSWORD");
+            command
+                .env_remove("GB_TOKEN")
+                .env_remove("GB_PASSWORD")
+                .env_remove("GB_WEB_COOKIE");
             command
         }
     };

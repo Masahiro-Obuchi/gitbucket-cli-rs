@@ -162,9 +162,9 @@ async fn contract_cli_default_base_published_head_and_multiline_input() {
     run_and_assert_success(&mut cli(&["repo", "delete", &repo, "--yes"]));
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "requires the pinned Docker GitBucket fixture"]
-fn contract_cli_inline_create_edit_reply_delete_and_retry() {
+async fn contract_cli_inline_create_edit_reply_delete_and_retry() {
     let temp = tempdir().unwrap();
     login(temp.path());
     let (number, branch, file) = create_live_pr_fixture(temp.path(), "inline-write");
@@ -182,7 +182,8 @@ fn contract_cli_inline_create_edit_reply_delete_and_retry() {
     let original = "新規 **指摘**\n\n次の行 <tag> & value";
     let body_file = temp.path().join("review.md");
     std::fs::write(&body_file, original).unwrap();
-    let create = || {
+    let handoff = temp.path().join("create.json");
+    let create = |receipt: &std::path::Path| {
         serde_json::from_str::<Value>(&gb_output_with_env(
             temp.path(),
             &work,
@@ -198,6 +199,8 @@ fn contract_cli_inline_create_edit_reply_delete_and_retry() {
                 "new",
                 "--base-commit",
                 base_sha,
+                "--receipt-out",
+                receipt.to_str().unwrap(),
                 "--commit",
                 &sha,
                 "--web",
@@ -208,15 +211,65 @@ fn contract_cli_inline_create_edit_reply_delete_and_retry() {
         ))
         .unwrap()
     };
-    let created = create();
+    let created = create(&handoff);
     let id = created["identity"]["id"].as_u64().unwrap().to_string();
     assert_eq!(created["identity"]["kind"], "inline");
     assert_eq!(created["review"]["position"]["path"], file);
     assert_eq!(created["review"]["position"]["new_line"], 1);
     assert_eq!(created["reused"], false);
-    let reused = create();
+    let reused = create(&temp.path().join("retry.json"));
     assert_eq!(reused["identity"], created["identity"]);
     assert_eq!(reused["reused"], true);
+    // Establish an independent session before starting the GET-only CLI process.
+    use reqwest::cookie::{CookieStore, Jar};
+    let receiver = tempdir().unwrap();
+    login(receiver.path());
+    let base = required_env("GB_E2E_BASE_URL");
+    let jar = std::sync::Arc::new(Jar::default());
+    Client::builder()
+        .cookie_provider(jar.clone())
+        .build()
+        .unwrap()
+        .post(format!("{base}/signin"))
+        .form(&[
+            ("userName", required_env("GB_E2E_USER")),
+            ("password", required_env("GB_E2E_PASSWORD")),
+            ("hash", String::new()),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let cookie = jar
+        .cookies(&format!("{base}/api/v3/user").parse().unwrap())
+        .unwrap();
+    let verify = |receipt: &std::path::Path, text: &str, expected: &Value| {
+        let input = receiver.path().join("input.md");
+        std::fs::write(&input, text).unwrap();
+        let mut command = gb_command();
+        command
+            .current_dir(receiver.path())
+            .envs(e2e_env(receiver.path()))
+            .env_remove("GB_PASSWORD")
+            .env("GB_WEB_COOKIE", cookie.to_str().unwrap())
+            .args([
+                "pr",
+                "comment",
+                "reconcile",
+                &number,
+                "--receipt",
+                receipt.to_str().unwrap(),
+                "--body-file",
+                input.to_str().unwrap(),
+                "--json",
+            ]);
+        let result: Value = serde_json::from_str(&run_and_assert_success(&mut command)).unwrap();
+        assert_eq!(result["identity"], expected["identity"]);
+        assert_eq!(result["action"], "reconcile");
+        assert!(!receiver.path().join("review-writes").exists());
+    };
+    verify(&handoff, original, &created);
     let edited: Value = serde_json::from_str(&gb_output_with_env(
         temp.path(),
         &work,
@@ -242,6 +295,7 @@ fn contract_cli_inline_create_edit_reply_delete_and_retry() {
         .as_str()
         .unwrap()
         .contains("<strong>Markdown</strong>"));
+    let reply_receipt = temp.path().join("reply.json");
     let reply: Value = serde_json::from_str(&gb_output_with_env(
         temp.path(),
         &work,
@@ -257,10 +311,13 @@ fn contract_cli_inline_create_edit_reply_delete_and_retry() {
             "--web",
             "--body",
             "返信しました",
+            "--receipt-out",
+            reply_receipt.to_str().unwrap(),
             "--json",
         ],
     ))
     .unwrap();
+    verify(&reply_receipt, "返信しました", &reply);
     assert_eq!(reply["reply_to"], created["identity"]);
     assert_eq!(reply["review"]["thread"], created["review"]["thread"]);
     assert_eq!(

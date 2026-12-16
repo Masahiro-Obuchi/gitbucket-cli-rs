@@ -62,7 +62,7 @@ impl Secrets {
             .filter(|value| !value.is_empty())
             .map(|value| (*value).into())
             .collect();
-        for name in ["GB_TOKEN", "GB_PASSWORD"] {
+        for name in ["GB_TOKEN", "GB_PASSWORD", "GB_WEB_COOKIE"] {
             if let Ok(value) = std::env::var(name) {
                 if !value.is_empty() {
                     secrets.push(value);

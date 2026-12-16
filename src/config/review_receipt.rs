@@ -105,6 +105,116 @@ pub(crate) fn reserve(
     }
 }
 
+const MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Handoff {
+    pub version: u8,
+    pub instance_hash: String,
+    pub repository: String,
+    pub number: u64,
+    pub actor: String,
+    pub action: String,
+    pub base: String,
+    pub head: String,
+    pub path: String,
+    pub old_line: Option<u64>,
+    pub new_line: Option<u64>,
+    pub reply_to: Option<u64>,
+    pub before_ids: Vec<u64>,
+    pub fingerprint: String,
+}
+
+impl Handoff {
+    fn validate(&self) -> Result<()> {
+        crate::domain::review_write::validate_path(&self.path)?;
+        if self.version != 1
+            || self.number == 0
+            || self.actor.is_empty()
+            || self.old_line.or(self.new_line).is_none()
+            || self.old_line == Some(0)
+            || self.new_line == Some(0)
+            || self.before_ids.contains(&0)
+            || self.action
+                != if self.reply_to.is_some() {
+                    "reply"
+                } else {
+                    "create"
+                }
+            || self
+                .reply_to
+                .is_some_and(|id| !self.before_ids.contains(&id))
+        {
+            return Err(invalid("Invalid or unsupported review receipt."));
+        }
+        Ok(())
+    }
+
+    pub fn save(mut self, path: &std::path::Path, body: &str) -> Result<()> {
+        self.validate()?;
+        self.fingerprint.clear();
+        self.fingerprint = digest(&(&self, body))?;
+        let bytes = serde_json::to_vec(&self)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(invalid("Review receipt exceeds 1 MiB."));
+        }
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = options.open(path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        fs::File::open(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new(".")),
+        )?
+        .sync_all()?;
+        Ok(())
+    }
+
+    pub fn load(path: &std::path::Path, body: &str) -> Result<Self> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() || !ordinary(&metadata) || metadata.len() > MAX_BYTES {
+            return Err(invalid("Expected an ordinary review receipt up to 1 MiB."));
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() != 1 {
+                return Err(invalid("Refusing linked review receipt."));
+            }
+        }
+        let mut bytes = Vec::new();
+        options
+            .open(path)?
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(invalid("Review receipt exceeds 1 MiB."));
+        }
+        let mut value: Self =
+            serde_json::from_slice(&bytes).map_err(|_| invalid("Malformed review receipt."))?;
+        value.validate()?;
+        let expected = std::mem::take(&mut value.fingerprint);
+        if digest(&(&value, body))? != expected {
+            return Err(invalid("Review receipt or body fingerprint mismatch."));
+        }
+        value.fingerprint = expected;
+        Ok(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,5 +254,59 @@ mod tests {
         )
         .is_err());
         assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn handoff_rejects_invalid_and_linked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff");
+        let body = "text";
+        let load = || Handoff::load(&path, body);
+        assert!(load().is_err());
+        Handoff {
+            version: 1,
+            instance_hash: digest(&"instance").unwrap(),
+            repository: "alice/project".into(),
+            number: 1,
+            actor: "alice".into(),
+            action: "reply".into(),
+            base: "a".repeat(40),
+            head: "b".repeat(40),
+            path: "file".into(),
+            old_line: None,
+            new_line: Some(1),
+            reply_to: Some(1),
+            before_ids: vec![1],
+            fingerprint: String::new(),
+        }
+        .save(&path, body)
+        .unwrap();
+        assert!(load().is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(Handoff::load(&link, body).is_err());
+            assert!(load().unwrap().save(&link, body).is_err());
+            let hard = dir.path().join("hard");
+            fs::hard_link(&path, &hard).unwrap();
+            assert!(load().is_err());
+            fs::remove_file(hard).unwrap();
+        }
+        let mut handoff = load().unwrap();
+        handoff.before_ids.push(2);
+        fs::write(&path, serde_json::to_vec(&handoff).unwrap()).unwrap();
+        assert!(load().is_err());
+        handoff.version = 2;
+        assert!(handoff.validate().is_err());
+        fs::write(&path, "{").unwrap();
+        assert!(load().is_err());
+        fs::write(&path, vec![0; MAX_BYTES as usize + 1]).unwrap();
+        assert!(load().is_err());
     }
 }

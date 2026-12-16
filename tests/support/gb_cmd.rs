@@ -28,6 +28,7 @@ impl GbTestEnv {
     pub fn command(&self) -> Command {
         let mut command = gb_command();
         for name in [
+            "GB_WEB_COOKIE",
             "GB_HTTP_CONNECT_TIMEOUT",
             "GB_HTTP_READ_TIMEOUT",
             "GB_HTTP_TIMEOUT",
