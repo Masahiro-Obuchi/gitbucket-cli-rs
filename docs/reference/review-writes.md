@@ -8,7 +8,9 @@ gb pr comment reply 42 --kind inline --id 123 --body '確認しました' --requ
 gb pr comment delete 42 --kind inline --id 123 --web --json
 ```
 
-The existing body-only command and `--edit-last` continue to use ordinary discussion REST comments. `--body-file` reads a UTF-8 file and conflicts with `--body`; omission prompts for text. Inline mutations require explicit `--web`. ID commands also require `--kind inline`: an IssueComment with the same number is never selected. Whole-commit and file-level writes are not supported here.
+Inline writes require `--web`. Use `--kind inline` for an inline ID. For [ordinary discussion](../usage/pull-requests.md#discussion-and-review-comments), use REST without `--web`. Whole-commit and file-level writes are unsupported.
+
+If a create or reply returns an uncertain result, inspect the PR and check the [retry record](#retry-records) before running the command again. Without the original receipt, repeating the command can submit another comment.
 
 ## Saved position and actor
 
@@ -39,6 +41,21 @@ Before create/reply POST, the CLI durably reserves an immutable file under `GB_C
 Without `--request-id`, the retry key derives from instance, repository, PR, Web actor, coordinates, normalized body and optional reply target. A retry with the same key only reads the server: a unique new matching record returns `reused: true`; otherwise it fails without resubmission. A changed comparison for the same reserved intent is rejected. An edit, deletion or hidden historical record can prevent later confirmation of an earlier create request.
 
 Use a stable, unique `--request-id` (1–128 bytes) in automation so retries retain their identity even if defaults/coordinates change. Reusing it with a different intent/comparison is refused. Choose a **new** key for an intentional identical submission, or only after inspecting an unresolved earlier attempt. Do not delete receipts merely to get past an unverified result. Sharing neither the config directory nor an actor/key does not coordinate other machines/clients.
+
+## Verify a handoff without posting
+
+Use a new output filename when creating or replying. The receiving agent needs the original body separately, REST access to the same repository and an existing Web session for the original Web actor. Supply only the Cookie header value through `GB_WEB_COOKIE` for the reconciliation process. Keep credentials out of files shared with the other agent.
+
+```sh
+gb pr comment 42 --file src/lib.rs --line 18 --side new --commit "$HEAD_SHA" --base-commit "$BASE_SHA" --body-file review.md --receipt-out review-42.json --web --json
+gb pr comment reconcile 42 --receipt review-42.json --body-file review.md --json
+```
+
+The sender reserves the internal retry record before creating the handoff file and sending the comment. If the file cannot be saved, the reservation remains and this run stops before sending the comment. Keep the reservation and check the PR before choosing a new request ID. A receipt alone does not prove delivery.
+
+The versioned handoff contains repository and actor names, an instance hash, comparison SHAs, position, operation, optional reply target, previous IDs and a fingerprint. It omits credentials and body text. Keep it private and use a trusted channel. The fingerprint detects accidental changes but provides no signature.
+
+Reconciliation uses GET requests only. It skips sign-in, Git fetch and receipt creation. Select the same instance and repository independently, for example with `--hostname` and `--repo`. Success identifies one matching visible comment with the same actor, position, saved comparison and original Markdown. Replies also require a matching position group. The JSON result has `action: reconcile`, `reused: true` and `review: null`. Missing or multiple matches, changed comparisons, invalid receipts and expired sessions fail without posting. A missing match cannot rule out earlier delivery.
 
 ## Server boundaries
 

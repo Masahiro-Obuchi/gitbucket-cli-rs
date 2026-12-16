@@ -1001,3 +1001,6 @@ fn reply_to_another_author_adds_at_the_validated_group_and_does_not_edit_the_par
     assert_eq!(posts(&requests), 1);
     assert!(!requests.iter().any(|r| r.target.contains("/edit/1")));
 }
+
+#[path = "pr_review_write/reconcile.rs"]
+mod reconcile;
