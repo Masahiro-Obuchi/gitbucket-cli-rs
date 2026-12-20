@@ -1695,6 +1695,14 @@ async fn contract_review_comment_markup_and_visibility() {
     let viewed: Value = serde_json::from_str(&viewed).unwrap();
     assert_eq!(viewed["comment_details"], listed["comments"]);
     assert_eq!(viewed["review_comments"], listed["review_comments"]);
+    for (result, field) in [(&listed, "comments"), (&viewed, "comment_details")] {
+        for (source, key) in [("discussion", field), ("review", "review_comments")] {
+            assert_eq!(
+                result["comment_coverage"][source]["count"],
+                result[key].as_array().unwrap().len()
+            );
+        }
+    }
     let only = gb_output_with_env(
         temp.path(),
         temp.path(),
