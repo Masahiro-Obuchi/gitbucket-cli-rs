@@ -43,8 +43,11 @@ gb pr comment 42 --body 'Please clarify the inputs.'
 gb pr comment 42 --edit-last --editor
 gb pr comment list 42 --json
 gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage
+gb pr comment edit 42 --kind discussion --id 123 --body-file update.md --json
 gb pr view 42 --comments --kind review
 ```
+
+To edit a specific discussion comment, use its ID from the discussion list. The CLI checks that the comment belongs to this PR and to the authenticated API user, then verifies the saved body. Omit `--web` and commit options. An inline comment with the same ID is a separate record.
 
 Comment lists and PR views with `--comments` show ordinary discussion and visible inline and commit comments by default. Use `--kind discussion` or `--kind review` to select one source. `--edit-last` selects the authenticated user's latest ordinary comment. See [review output and coverage](../reference/review-comments.md) and [inline create, edit, reply, and delete](../reference/review-writes.md).
 

@@ -242,10 +242,10 @@ pub struct PrCommentArgs {
 
 #[derive(Subcommand)]
 pub enum PrCommentCommand {
-    /// Edit your current inline comment
+    /// Edit your own discussion or current inline comment
     Edit {
         #[command(flatten)]
-        target: ReviewTargetArgs,
+        target: CheckedEditTarget,
         #[arg(long, short, conflicts_with = "body_file")]
         body: Option<String>,
         /// Read UTF-8 body from a file, or - for stdin
@@ -305,6 +305,60 @@ pub enum PrCommentCommand {
         #[arg(long)]
         no_pager: bool,
     },
+}
+
+// Clap can require --web conditionally, but conflicts depend on the value of --kind.
+pub struct CheckedEditTarget(EditTargetArgs);
+
+impl Args for CheckedEditTarget {
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        EditTargetArgs::augment_args(cmd)
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        EditTargetArgs::augment_args_for_update(cmd)
+    }
+}
+
+impl clap::FromArgMatches for CheckedEditTarget {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        let target = EditTargetArgs::from_arg_matches(matches)?;
+        if target.kind == EditCommentKind::Discussion && (target.web || target.commit.is_some()) {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "--web and --commit are only valid for inline edits",
+            ));
+        }
+        Ok(Self(target))
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum EditCommentKind {
+    Inline,
+    Discussion,
+}
+
+#[derive(Args)]
+pub struct EditTargetArgs {
+    pub number: u64,
+    #[arg(long, value_enum)]
+    pub kind: EditCommentKind,
+    #[arg(long)]
+    pub id: u64,
+    /// Expected full saved PR head SHA (inline only)
+    #[arg(long)]
+    pub commit: Option<String>,
+    /// Permit a Web change (required for inline only)
+    #[arg(long, required_if_eq("kind", "inline"))]
+    pub web: bool,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]
@@ -450,26 +504,46 @@ pub async fn run(
         }
         PrCommand::Comment(args) => match args.command {
             Some(PrCommentCommand::Edit {
-                target,
+                target: CheckedEditTarget(target),
                 body,
                 body_file,
                 editor,
-            }) => {
-                review_write::run(
-                    cli_hostname,
-                    cli_repo,
-                    cli_profile,
-                    review_write::Request::identified(
+            }) => match target.kind {
+                EditCommentKind::Discussion => {
+                    write::edit_discussion(
+                        cli_hostname,
+                        cli_repo,
+                        cli_profile,
                         target,
-                        review_write::Action::Edit,
-                        body,
-                        body_file,
-                        editor,
-                        None,
-                    ),
-                )
-                .await
-            }
+                        super::input::body(body, body_file, editor).await?,
+                    )
+                    .await
+                }
+                EditCommentKind::Inline => {
+                    let target = ReviewTargetArgs {
+                        number: target.number,
+                        kind: "inline".into(),
+                        id: target.id,
+                        commit: target.commit,
+                        web: target.web,
+                        json: target.json,
+                    };
+                    review_write::run(
+                        cli_hostname,
+                        cli_repo,
+                        cli_profile,
+                        review_write::Request::identified(
+                            target,
+                            review_write::Action::Edit,
+                            body,
+                            body_file,
+                            editor,
+                            None,
+                        ),
+                    )
+                    .await
+                }
+            },
             Some(PrCommentCommand::Reconcile {
                 number,
                 receipt,
