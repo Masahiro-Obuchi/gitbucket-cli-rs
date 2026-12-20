@@ -49,12 +49,20 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
         ));
     }
     if !review_only(mode) {
-        frames.push(get(
-            DISCUSSION,
-            &json!([{"id":1,"body":"ordinary body","user":{"login":"alice"}}]),
-        ));
+        frames.push(match mode {
+            "zero" | "review-failed" => get(DISCUSSION, &json!([])),
+            "discussion-failed" | "both-failed" => ScriptedResponse::json(
+                &format!("GET {DISCUSSION} HTTP/1.1"),
+                "500 Internal Server Error",
+                "{}",
+            ),
+            _ => get(
+                DISCUSSION,
+                &json!([{"id":1,"body":"ordinary body","user":{"login":"alice"}}]),
+            ),
+        });
     }
-    if mode == "public-http" {
+    if matches!(mode, "public-http" | "review-failed" | "both-failed") {
         frames.push(ScriptedResponse::html(
             &format!("GET {WEB} HTTP/1.1"),
             "500 Internal Server Error",
@@ -87,7 +95,9 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
     let mut page = ScriptedResponse::html(
         &format!("GET {WEB} HTTP/1.1"),
         status,
-        if mode == "bad-layout" {
+        if mode == "zero" {
+            r#"<ul id="pullreq-tab"><li class="active"><a href="/alice/project/pull/1">Conversation</a></li></ul><div id="comment-list"><div class="panel issue-comment-box"><div id="issueContent"></div></div></div>"#
+        } else if mode == "bad-layout" {
             "<html>unknown</html>"
         } else if mode == "partial-layout" {
             &partial
@@ -139,6 +149,17 @@ fn run(
     std::process::Output,
     Vec<support::mock_http::CapturedRequest>,
 ) {
+    run_json(mode, view, &["--json"])
+}
+
+fn run_json(
+    mode: &str,
+    view: bool,
+    format: &[&str],
+) -> (
+    std::process::Output,
+    Vec<support::mock_http::CapturedRequest>,
+) {
     let env = GbTestEnv::new();
     let (port, server) = spawn_scripted_server(script(mode));
     let mut command = env.repo_api_command(format!("127.0.0.1:{port}/bucket"), "alice/project");
@@ -157,7 +178,7 @@ fn run(
     if review_only(mode) {
         command.args(["--kind", "review"]);
     }
-    command.arg("--json");
+    command.args(format);
     let output = command.output().unwrap();
     (output, server.join().unwrap())
 }
@@ -561,5 +582,60 @@ fn view_and_list_preserve_whitespace_in_rendered_review_paths() {
             " new file.txt "
         );
         assert!(requests.iter().all(|request| request.method == "GET"));
+    }
+}
+
+#[test]
+fn coverage_counts_match_returned_arrays_before_field_selection() {
+    for view in [false, true] {
+        for (mode, discussion, review) in [
+            ("all", Some(1), Some(5)),
+            ("zero", Some(0), Some(0)),
+            ("review-failed", Some(0), None),
+            ("discussion-failed", None, Some(5)),
+            ("review-only", None, Some(5)),
+        ] {
+            let (out, requests) = run(mode, view);
+            assert_success(&out);
+            let mut data: Value = serde_json::from_slice(&out.stdout).unwrap();
+            normalize_target(&mut data);
+            let coverage = &data["comment_coverage"];
+            for (source, field, expected) in [
+                (
+                    "discussion",
+                    if view { "comment_details" } else { "comments" },
+                    discussion,
+                ),
+                ("review", "review_comments", review),
+            ] {
+                assert_eq!(
+                    coverage[source].get("count"),
+                    Some(&json!(expected)),
+                    "{mode} {source}"
+                );
+                assert_eq!(data[field].as_array().map(Vec::len), expected);
+                if expected.is_none() && mode != "review-only" {
+                    assert_eq!(data.get(field), Some(&Value::Null));
+                    assert_eq!(coverage[source]["status"], "unavailable");
+                    assert!(coverage[source]["reason"].is_string());
+                }
+            }
+            let (selected, projected_requests) =
+                run_json(mode, view, &["--json-fields", "comment_coverage"]);
+            assert_success(&selected);
+            let mut projection: Value = serde_json::from_slice(&selected.stdout).unwrap();
+            normalize_target(&mut projection);
+            assert_eq!(projection, json!({"comment_coverage":coverage}));
+            let sequence = |requests: Vec<support::mock_http::CapturedRequest>| {
+                requests
+                    .into_iter()
+                    .map(|r| (r.method, r.target))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(sequence(requests), sequence(projected_requests));
+        }
+        let (failed, _) = run("both-failed", view);
+        assert_eq!(failed.status.code(), Some(1));
+        assert!(failed.stdout.is_empty());
     }
 }

@@ -120,6 +120,8 @@ fn pr_view_adds_comment_details_and_preserves_api_metadata() {
         .unwrap()
         .remove("comment_coverage")
         .unwrap();
+    assert_eq!(coverage["discussion"]["count"], 1);
+    assert_eq!(coverage["review"].get("count"), Some(&Value::Null));
     assert_eq!(coverage["discussion"]["status"], "complete");
     assert_eq!(coverage["review"]["status"], "not_requested");
     assert_eq!(viewed, expected);
@@ -151,6 +153,11 @@ fn pr_view_adds_comment_details_and_preserves_api_metadata() {
     let listed = value(&output);
     assert_eq!(listed["comments"], details());
     assert!(listed["review_comments"].is_null());
+    assert_eq!(listed["comment_coverage"]["discussion"]["count"], 1);
+    assert_eq!(
+        listed["comment_coverage"]["review"].get("count"),
+        Some(&Value::Null)
+    );
     assert_eq!(listed["comment_coverage"]["requested"], "discussion");
     assert_eq!(
         listed["comment_coverage"]["review"]["status"],

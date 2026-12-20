@@ -61,6 +61,7 @@ pub(crate) async fn review_target(
 pub(crate) struct SourceCoverage {
     pub source_contract: &'static str,
     pub status: &'static str,
+    pub count: Option<usize>,
     pub scope: &'static str,
     pub kind: &'static str,
     pub reason: Option<&'static str>,
@@ -119,6 +120,8 @@ pub(crate) fn combine(
     let (review_comments, web_actor, head_commit_id) = review
         .map(|r| (Some(r.comments), r.web_actor, Some(r.head_commit_id)))
         .unwrap_or_default();
+    let discussion_count = comments.as_ref().map(Vec::len);
+    let review_count = review_comments.as_ref().map(Vec::len);
     Ok(PrComments {
         comments,
         review_comments,
@@ -129,6 +132,7 @@ pub(crate) fn combine(
             discussion: SourceCoverage {
                 source_contract: "issue_discussion_rest",
                 status: discussion_status,
+                count: discussion_count,
                 scope: "issue_discussion_api",
                 kind: "discussion",
                 reason: discussion_reason,
@@ -136,6 +140,7 @@ pub(crate) fn combine(
             review: SourceCoverage {
                 source_contract: "gitbucket_4_44_conversation_html",
                 status: review_status,
+                count: review_count,
                 scope: "visible_pr_conversation",
                 kind: "inline_and_commit",
                 reason: review_reason,
