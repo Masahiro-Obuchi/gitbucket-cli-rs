@@ -129,7 +129,7 @@ Runtime errors retain their existing `code`, optional `cause`, HTTP `status`, mu
 
 ### PR results and recovery
 
-For [PR commands](../usage/pull-requests.md), use `--json` for results and `--json-errors` for failures. Check the exit status before consuming stdout. These examples show selected fields only.
+Use `--json` for results only where the [PR command](../usage/pull-requests.md) supports it. For example, `pr edit` and `pr diff` do not accept `--json`. Use `--json-errors` for failures. Check the exit status before consuming stdout. These examples show selected fields only.
 
 | Case | Exit | Output | Next step |
 | --- | --- | --- | --- |
