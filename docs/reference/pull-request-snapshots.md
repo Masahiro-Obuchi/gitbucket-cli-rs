@@ -10,12 +10,11 @@
 
 This is a snapshot of the response, not an atomic snapshot across API and Git. An update during fetch is harmless when the requested objects remain available; otherwise the command fails instead of switching to another pair.
 
-## Responsibilities
+## Fetch without checkout
 
-- `domain/pull_request.rs`: validated immutable `CommitId` and the comparison identity `PullRequestSnapshot`.
-- `application/pull_request.rs`: resolve a numbered PR, reject another number or base repository, validate saved SHAs and distinguish canonical repository metadata from the collection's untrustworthy fork metadata.
-- `git/snapshot.rs`: obtain and verify Git objects, apply existing scoped Git authentication and retain verified objects under private refs.
-- CLI: checkout safety/provenance, diff formatting and common output/pager use.
+[`gb pr fetch`](../usage/pull-requests.md#review-without-switching-branches) obtains both saved commits without generating a patch or changing HEAD, the index or working files. It can write Git objects and private refs. Verification covers the two endpoints. A shallow clone may still lack intermediate history.
+
+## Deleted forks
 
 The normal typed PR endpoint still rejects empty JSON responses. The snapshot reader has one separately named response contract: a fully read HTTP 200 with zero bytes is treated as absent canonical detail, as observed on 4.44.0 after a fork is deleted. JSON null also represents absent detail. HTTP errors, 204, whitespace, malformed JSON and interrupted/stalled responses do not trigger recovery. After absent detail, it completes the PR collection and requires the requested number and saved SHA pair. Collection head ownership is discarded; only objects in the selected base repository or its retained PR refs can restore such a fork. Ordinary Issue collections are never used as proof.
 
@@ -34,7 +33,3 @@ Diff enables binary patches, full object IDs and rename detection; disables exte
 ## Evidence and limits
 
 Pinned [ApiPullRequest](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/api/ApiPullRequest.scala) maps saved commitIdFrom/commitIdTo to base.sha/head.sha. [PullRequestService](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/service/PullRequestService.scala) creates the saved pair and updates open PRs on head pushes. [JGitUtil](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/util/JGitUtil.scala) implements the comparison starting point and retained PR-head ref.
-
-Live root and `/gitbucket` fixtures exercise closed branch reuse/deletion, merged branch reuse, and deleted forks. The deleted-fork contract reads the 200/empty response directly, verifies the collection's saved head SHA and the advertised PR ref, then restores diff and checkout through the CLI. Local Git regressions additionally cover force-push, shallow clones, offline sources, replacement refs, binary/rename/large patches, terminal paging, authenticated fetch boundaries and unchanged checkout safeguards.
-
-This baseline does not promise recovery if the server removes both retained objects/refs and the original fork and no verified local objects remain. It does not add inline comments or claim support for every GitBucket version's lifecycle semantics. Future review-comment positions should use these immutable commit identities, with separately verified comment/diff coordinate models.

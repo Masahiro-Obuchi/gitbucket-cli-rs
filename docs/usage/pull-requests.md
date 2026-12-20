@@ -48,6 +48,17 @@ gb pr view 42 --comments --kind review
 
 Comment lists and PR views with `--comments` show ordinary discussion and visible inline and commit comments by default. Use `--kind discussion` or `--kind review` to select one source. `--edit-last` selects the authenticated user's latest ordinary comment. See [review output and coverage](../reference/review-comments.md) and [inline create, edit, reply, and delete](../reference/review-writes.md).
 
+## Review without switching branches
+
+Run these commands in a local clone with `jq` installed. Keep both IDs from the same fetch.
+
+```sh
+snapshot=$(gb pr fetch 42 --json) &&
+BASE_SHA=$(printf '%s' "$snapshot" | jq -er '.base_commit_id') &&
+HEAD_SHA=$(printf '%s' "$snapshot" | jq -er '.head_commit_id') &&
+git --no-replace-objects diff "$BASE_SHA" "$HEAD_SHA"
+```
+
 ## Check out and diff
 
 ```sh
