@@ -220,6 +220,9 @@ pub struct PrCommentArgs {
     /// Expected full saved PR head SHA; defaults to the head read at start
     #[arg(long, requires = "file")]
     pub commit: Option<String>,
+    /// Expected full saved PR base SHA, paired with --commit
+    #[arg(long, requires_all = ["file", "commit"])]
+    pub base_commit: Option<String>,
     /// Explicitly permit Cookie-authenticated inline Web writes
     #[arg(long, requires = "file")]
     pub web: bool,

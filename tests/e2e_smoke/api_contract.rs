@@ -171,6 +171,14 @@ fn contract_cli_inline_create_edit_reply_delete_and_retry() {
     let work = temp.path().join(format!("work-{branch}"));
     let number = number.to_string();
     let sha = git_output(&work, &["rev-parse", "HEAD"]);
+    let pair: Value = serde_json::from_str(&gb_output_with_env(
+        temp.path(),
+        &work,
+        &["pr", "fetch", &number, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(pair["head_commit_id"], sha);
+    let base_sha = pair["base_commit_id"].as_str().unwrap();
     let original = "新規 **指摘**\n\n次の行 <tag> & value";
     let body_file = temp.path().join("review.md");
     std::fs::write(&body_file, original).unwrap();
@@ -188,6 +196,8 @@ fn contract_cli_inline_create_edit_reply_delete_and_retry() {
                 "1",
                 "--side",
                 "new",
+                "--base-commit",
+                base_sha,
                 "--commit",
                 &sha,
                 "--web",

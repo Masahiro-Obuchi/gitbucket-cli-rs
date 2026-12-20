@@ -24,6 +24,7 @@ pub(super) struct Request {
     body_file: Option<PathBuf>,
     editor: bool,
     commit: Option<String>,
+    base_commit: Option<String>,
     request_id: Option<String>,
     json: bool,
 }
@@ -46,6 +47,7 @@ impl Request {
             body_file,
             editor,
             commit: target.commit,
+            base_commit: None,
             request_id,
             json: target.json,
         }
@@ -68,6 +70,7 @@ impl Request {
             body_file: args.body_file,
             editor: args.editor,
             commit: args.commit,
+            base_commit: args.base_commit,
             request_id: args.request_id,
             json: args.json,
         })
@@ -99,11 +102,21 @@ pub(super) async fn run(
         ));
     }
     let saved = load_saved_pull_request(&ctx.client, &ctx.owner, &ctx.repo, request.number).await?;
-    if let Some(expected) = request.commit {
-        if CommitId::parse(&expected)? != saved.snapshot.head {
-            return Err(invalid(
-                "--commit does not match the saved PR head. No Web write was attempted.",
-            ));
+    for (expected, saved_id, option, side) in [
+        (
+            request.base_commit,
+            &saved.snapshot.base,
+            "--base-commit",
+            "base",
+        ),
+        (request.commit, &saved.snapshot.head, "--commit", "head"),
+    ] {
+        if let Some(expected) = expected {
+            if CommitId::parse(&expected)? != *saved_id {
+                return Err(invalid(format!(
+                    "{option} does not match the saved PR {side}. No Web write was attempted."
+                )));
+            }
         }
     }
 
