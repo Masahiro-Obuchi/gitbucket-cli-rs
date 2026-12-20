@@ -397,3 +397,58 @@ impl GitBucketWebSession {
         })
     }
 }
+
+impl GitBucketWebSession {
+    pub(crate) async fn existing(base_url: String, actor: &str) -> Result<Self> {
+        use reqwest::header::{HeaderMap, HeaderValue, COOKIE};
+        let missing = || {
+            GbError::Auth(
+                "Provide an existing session in GB_WEB_COOKIE (Cookie header value).".into(),
+            )
+        };
+        let cookie = std::env::var("GB_WEB_COOKIE").map_err(|_| missing())?;
+        let mut sensitive = vec![cookie.as_str()];
+        for pair in cookie.split(';') {
+            let (name, value) = pair.trim().split_once('=').ok_or_else(missing)?;
+            if name.is_empty() || value.is_empty() {
+                return Err(missing());
+            }
+            sensitive.push(value);
+        }
+        let secrets = Secrets::new(&sensitive);
+        let mut header = HeaderValue::from_str(&cookie).map_err(|_| missing())?;
+        header.set_sensitive(true);
+        let mut headers = HeaderMap::new();
+        headers.insert(COOKIE, header);
+        let client = crate::limits::http_builder()?
+            .default_headers(headers)
+            .redirect(Policy::none())
+            .build()?;
+        let (response, context) = transport::send(
+            client.get(format!("{base_url}/api/v3/user")),
+            false,
+            &secrets,
+        )
+        .await?;
+        if !response.status().is_success() {
+            return Err(GbError::Auth(
+                "Existing Web session rejected or redirected.".into(),
+            ));
+        }
+        let body = transport::read(response, &context, &secrets).await?;
+        let user: crate::models::user::User = serde_json::from_slice(&body)
+            .map_err(|_| GbError::Auth("Cannot verify existing Web session.".into()))?;
+        if user.login != actor {
+            return Err(GbError::Auth(
+                "Web session actor differs from receipt.".into(),
+            ));
+        }
+        Ok(Self {
+            client,
+            cookies: Arc::new(Jar::default()),
+            base_url,
+            principal: user.login.clone(),
+            secrets,
+        })
+    }
+}

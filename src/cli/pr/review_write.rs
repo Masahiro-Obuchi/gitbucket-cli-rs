@@ -25,11 +25,17 @@ pub(super) struct Request {
     editor: bool,
     commit: Option<String>,
     base_commit: Option<String>,
+    receipt_out: Option<PathBuf>,
     request_id: Option<String>,
     json: bool,
 }
 
 impl Request {
+    pub fn with_receipt(mut self, path: Option<PathBuf>) -> Self {
+        self.receipt_out = path;
+        self
+    }
+
     pub fn identified(
         target: ReviewTargetArgs,
         action: Action,
@@ -48,6 +54,7 @@ impl Request {
             editor,
             commit: target.commit,
             base_commit: None,
+            receipt_out: None,
             request_id,
             json: target.json,
         }
@@ -71,6 +78,7 @@ impl Request {
             editor: args.editor,
             commit: args.commit,
             base_commit: args.base_commit,
+            receipt_out: args.receipt_out,
             request_id: args.request_id,
             json: args.json,
         })
@@ -220,7 +228,10 @@ pub(super) async fn run(
                         .ok_or_else(|| invalid("Missing verified diff snippet."))?,
                     body.as_deref().unwrap_or_default(),
                     target,
-                    request.request_id.as_deref(),
+                    (
+                        request.request_id.as_deref(),
+                        request.receipt_out.as_deref(),
+                    ),
                 )
                 .await?
         }
@@ -252,6 +263,50 @@ pub(super) async fn run(
         if let Some(row) = &result.review {
             println!("URL: {}", row.html_url);
         }
+    }
+    Ok(())
+}
+
+pub(super) async fn reconcile(
+    host: &Option<String>,
+    repo: &Option<String>,
+    profile: &Option<String>,
+    number: u64,
+    receipt: PathBuf,
+    body_file: PathBuf,
+    json: bool,
+) -> Result<()> {
+    use crate::config::review_receipt::Handoff;
+    const RECOVERY: &str = "Reconciliation posted no comment and created no local reservation. Inspect the PR before submitting another comment";
+    let result = async {
+        let input = crate::cli::input::body(None, Some(body_file), false).await?;
+        let body = normalized_body(&crate::cli::input::comment(input).await?)?;
+        let handoff = Handoff::load(&receipt, &body)?;
+        let ctx = RepoContext::resolve(host, repo, profile)?;
+        let instance = ctx.client.web_url("");
+        handoff.check_target(&instance, &format!("{}/{}", ctx.owner, ctx.repo), number)?;
+        let saved = load_saved_pull_request(&ctx.client, &ctx.owner, &ctx.repo, number).await?;
+        handoff.check_comparison(&saved.snapshot)?;
+        let session =
+            crate::api::web::GitBucketWebSession::existing(instance, &handoff.actor).await?;
+        let writer = Writer {
+            client: &ctx.client,
+            session: &session,
+            owner: &ctx.owner,
+            repo: &ctx.repo,
+            snapshot: &saved.snapshot,
+        };
+        writer.reconcile(handoff, &body).await
+    }
+    .await
+    .map_err(|source| crate::error::GbError::Context {
+        context: RECOVERY.into(),
+        source: Box::new(source),
+    })?;
+    if json {
+        crate::output::print_json(&result)?;
+    } else {
+        println!("✓ Verified {} on PR #{}", result.identity, number);
     }
     Ok(())
 }

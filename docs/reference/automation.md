@@ -13,6 +13,7 @@ Use `--json` on commands that support structured output and `--json-errors` for 
 | `GB_PROTOCOL` | Protocol selection for a bare target, including saved credentials |
 | `GB_USER` | Username for Web sessions and token-authenticated Git; does not establish the REST actor |
 | `GB_WEB_USER` | Explicit Web user override; authorizes an actor different from the REST token |
+| `GB_WEB_COOKIE` | Existing session Cookie header value for [review reconciliation](review-writes.md#verify-a-handoff-without-posting) only. Supply it privately to that process. |
 | `GB_PASSWORD` | Password for GitBucket web-session fallbacks |
 | `GB_HTTP_CONNECT_TIMEOUT` | HTTP connect deadline in seconds (default 10) |
 | `GB_HTTP_READ_TIMEOUT` | HTTP read inactivity deadline in seconds (default 30) |

@@ -66,7 +66,7 @@ gb pr comment 42 --file src/lib.rs --line 18 --side new \
   --base-commit "${BASE_SHA:?}" --commit "${HEAD_SHA:?}" --body-file review.md --web --json
 ```
 
-If either saved commit has changed before submission, review the new comparison before posting. See [inline verification and retries](../reference/review-writes.md).
+If either saved commit has changed before submission, review the new comparison before posting. See [inline verification and retries](../reference/review-writes.md). Use [a handoff receipt](../reference/review-writes.md#verify-a-handoff-without-posting) to verify a previous submission from another environment.
 
 ## Check out and diff
 

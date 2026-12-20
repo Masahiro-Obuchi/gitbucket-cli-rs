@@ -229,6 +229,9 @@ pub struct PrCommentArgs {
     /// Stable retry key; a new key permits an intentional identical submission
     #[arg(long, requires = "file")]
     pub request_id: Option<String>,
+    /// Save a private handoff receipt before posting (new file only)
+    #[arg(long, requires = "file", value_name = "FILE")]
+    pub receipt_out: Option<std::path::PathBuf>,
     /// Edit your last ordinary discussion comment instead of adding a new one
     #[arg(long)]
     pub edit_last: bool,
@@ -266,6 +269,20 @@ pub enum PrCommentCommand {
         editor: bool,
         #[arg(long)]
         request_id: Option<String>,
+        /// Save a private handoff receipt before posting (new file only)
+        #[arg(long, value_name = "FILE")]
+        receipt_out: Option<std::path::PathBuf>,
+    },
+    /// Check a trusted receipt using GET only and an existing GB_WEB_COOKIE session
+    Reconcile {
+        number: u64,
+        #[arg(long, value_name = "FILE")]
+        receipt: std::path::PathBuf,
+        /// Original UTF-8 body file or - for stdin
+        #[arg(long, value_name = "FILE|-")]
+        body_file: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
     },
     /// Delete your current inline comment
     Delete(ReviewTargetArgs),
@@ -453,12 +470,30 @@ pub async fn run(
                 )
                 .await
             }
+            Some(PrCommentCommand::Reconcile {
+                number,
+                receipt,
+                body_file,
+                json,
+            }) => {
+                review_write::reconcile(
+                    cli_hostname,
+                    cli_repo,
+                    cli_profile,
+                    number,
+                    receipt,
+                    body_file,
+                    json,
+                )
+                .await
+            }
             Some(PrCommentCommand::Reply {
                 target,
                 body,
                 body_file,
                 editor,
                 request_id,
+                receipt_out,
             }) => {
                 review_write::run(
                     cli_hostname,
@@ -471,7 +506,8 @@ pub async fn run(
                         body_file,
                         editor,
                         request_id,
-                    ),
+                    )
+                    .with_receipt(receipt_out),
                 )
                 .await
             }
