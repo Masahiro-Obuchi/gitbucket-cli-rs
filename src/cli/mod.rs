@@ -94,15 +94,13 @@ mod tests {
 
     #[test]
     fn public_arguments_have_help() {
-        fn check(command: &Command) {
+        fn check(command: &Command, path: &str) {
             for arg in command.get_arguments() {
                 if !arg.is_hide_set() && !matches!(arg.get_id().as_str(), "help" | "version") {
                     assert!(
                         arg.get_help()
                             .is_some_and(|text| !text.to_string().trim().is_empty()),
-                        "{} {} lacks help",
-                        command.get_name(),
-                        arg.get_id()
+                        "{path} {arg} lacks help"
                     );
                 }
             }
@@ -110,9 +108,10 @@ mod tests {
                 .get_subcommands()
                 .filter(|child| !child.is_hide_set())
             {
-                check(child);
+                check(child, &format!("{path} {}", child.get_name()));
             }
         }
-        check(&Cli::command());
+        let cli = Cli::command();
+        check(&cli, cli.get_name());
     }
 }
