@@ -125,6 +125,7 @@ impl LabelPlan<'_> {
             additions,
             add_step,
         } = self;
+        let read_labels = || ctx.client.list_issue_labels(&ctx.owner, &ctx.repo, number);
         let last = removals.last().map(|(_, step)| *step);
         for (name, step) in removals {
             progress
@@ -133,10 +134,7 @@ impl LabelPlan<'_> {
                     ctx.client
                         .remove_issue_label(&ctx.owner, &ctx.repo, number, name),
                     |_| async {
-                        let actual = ctx
-                            .client
-                            .list_issue_labels(&ctx.owner, &ctx.repo, number)
-                            .await?;
+                        let actual = read_labels().await?;
                         if actual.iter().any(|label| label.name == *name) {
                             return Err(GbError::Other(format!(
                                 "Label {name:?} is still attached."
@@ -157,10 +155,7 @@ impl LabelPlan<'_> {
                     ctx.client
                         .add_issue_labels(&ctx.owner, &ctx.repo, number, additions),
                     |_| async {
-                        let actual = ctx
-                            .client
-                            .list_issue_labels(&ctx.owner, &ctx.repo, number)
-                            .await?;
+                        let actual = read_labels().await?;
                         changes.verify(&actual)?;
                         Ok(())
                     },

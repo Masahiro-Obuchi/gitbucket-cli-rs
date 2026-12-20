@@ -383,7 +383,7 @@ fn e2e_pr_commands_cannot_modify_an_ordinary_issue_or_its_comments() {
 
 #[test]
 #[ignore = "requires the pinned Docker GitBucket fixture"]
-fn e2e_pr_labels_and_identified_discussion_edit() {
+fn e2e_pr_label_edit() {
     let temp = tempdir().unwrap();
     login(temp.path());
     let (number, _, _) = create_live_pr_fixture(temp.path(), "pr-metadata");
@@ -402,6 +402,16 @@ fn e2e_pr_labels_and_identified_discussion_edit() {
     assert!(labels().iter().any(|item| item["name"] == label));
     run(&["pr", "edit", &number, "--remove-label", &label]);
     assert!(!labels().iter().any(|item| item["name"] == label));
+}
+
+#[test]
+#[ignore = "requires the pinned Docker GitBucket fixture"]
+fn e2e_pr_discussion_edit_by_id() {
+    let temp = tempdir().unwrap();
+    login(temp.path());
+    let (number, _, _) = create_live_pr_fixture(temp.path(), "pr-discussion");
+    let number = number.to_string();
+    let run = |args: &[&str]| gb_output_with_env(temp.path(), temp.path(), args);
     let created: Value = serde_json::from_str(&run(&[
         "pr", "comment", &number, "--body", "original", "--json",
     ]))
