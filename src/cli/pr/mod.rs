@@ -44,7 +44,7 @@ pub enum PrCommand {
     },
     /// View a pull request
     #[command(
-        after_long_help = "With --comments, the JSON field comments retains its API value. Use --kind to choose sources and --json-fields to choose output fields. Check comment_coverage for each source even on exit 0. Review includes only inline and whole-commit comments visible on the PR."
+        after_long_help = "With --comments, the JSON field comments retains its API value. Use --kind to choose sources and --json-fields to choose output fields. Check comment_coverage for each source even on exit 0. count is the number fetched, or null when unavailable or not requested. Review includes only inline and whole-commit comments visible on the PR."
     )]
     View {
         /// PR number
@@ -303,7 +303,7 @@ pub enum PrCommentCommand {
         mut_arg("json_fields", |arg| arg.help(
             "Select output fields only (e.g. comments,review_comments,comment_coverage). Use --kind to limit fetching"
         )),
-        after_long_help = "JSON fields:\n  comments         Ordinary discussion only\n  review_comments  Inline and whole-commit comments visible on this PR\n  comment_coverage Per-source status and failure reason\n\nCheck coverage even on exit 0. For private reviews, use gb auth web-login or set GB_PASSWORD.\n\nExamples:\n  gb pr comment list 42 --kind all --json\n  gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage\n  gb pr comment list 42 --json-fields comment_coverage"
+        after_long_help = "JSON fields:\n  comments         Ordinary discussion only\n  review_comments  Inline and whole-commit comments visible on this PR\n  comment_coverage Per-source status, count and failure reason\n\nCheck coverage even on exit 0. For example, discussion.count = 0 means an empty discussion. review.count = null means unavailable or not requested. For private reviews, use gb auth web-login or set GB_PASSWORD.\n\nExamples:\n  gb pr comment list 42 --kind all --json\n  gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage\n  gb pr comment list 42 --json-fields comment_coverage"
     )]
     List {
         /// PR number
