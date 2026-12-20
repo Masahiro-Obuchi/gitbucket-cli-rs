@@ -1,3 +1,4 @@
+use crate::cli::common::labels::nonempty_label_names;
 use clap::{Args, Subcommand};
 
 use crate::cli::common::normalize_str_vec;
@@ -255,13 +256,4 @@ pub async fn run(
             .await
         }
     }
-}
-
-fn nonempty_label_names(values: Vec<String>) -> Vec<String> {
-    // Surrounding whitespace is part of a label's identity; trimming could
-    // select a different existing label for an addition or removal.
-    values
-        .into_iter()
-        .filter(|value| !value.is_empty())
-        .collect()
 }

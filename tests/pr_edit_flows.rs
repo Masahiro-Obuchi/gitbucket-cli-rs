@@ -543,3 +543,175 @@ fn pr_metadata_edit_on_merged_pr_retains_closed_state_without_reopening() {
     assert!(body.get("state").is_none());
     assert_eq!(body["body"], original["body"]);
 }
+
+const LABELS: &str = "repos/alice/project/issues/5/labels";
+const TAG: &str = "repos/alice/project/labels/ready";
+
+#[test]
+fn pr_labels_preserve_spaces_and_concurrent_additions_without_web() {
+    let env = GbTestEnv::new();
+    let (port, server) = spawn_scripted_server(vec![
+        response("GET", "/bucket", PR, "200 OK", &current()),
+        response("GET", "/bucket", TAG, "200 OK", &json!({"name":"ready"})),
+        response(
+            "GET",
+            "/bucket",
+            LABELS,
+            "200 OK",
+            &json!([{"name":" old tag "}]),
+        ),
+        response(
+            "DELETE",
+            "/bucket",
+            &format!("{LABELS}/%20old%20tag%20"),
+            "200 OK",
+            &json!([]),
+        ),
+        response(
+            "GET",
+            "/bucket",
+            LABELS,
+            "200 OK",
+            &json!([{"name":"concurrent"}]),
+        ),
+        response(
+            "POST",
+            "/bucket",
+            LABELS,
+            "200 OK",
+            &json!([{"name":"ready"}]),
+        ),
+        response(
+            "GET",
+            "/bucket",
+            LABELS,
+            "200 OK",
+            &json!([{"name":"concurrent"},{"name":"ready"}]),
+        ),
+    ]);
+    let output = env
+        .repo_api_command(format!("127.0.0.1:{port}/bucket"), "alice/project")
+        .env_remove("GB_PASSWORD")
+        .args([
+            "pr",
+            "edit",
+            "5",
+            "--add-label",
+            "ready,ready",
+            "--add-label",
+            "ready",
+            "--remove-label",
+            " old tag ,ready",
+        ])
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let requests = server.join().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&requests[5].body).unwrap(),
+        json!({"labels":["ready"]})
+    );
+}
+
+#[test]
+fn pr_labels_skip_noops_and_reject_missing_or_inexact_names_before_patch() {
+    for (status, label, noop) in [
+        ("404 Not Found", json!({"message":"missing"}), false),
+        ("200 OK", json!({"name":"Ready"}), false),
+        ("200 OK", json!({"name":"ready"}), true),
+    ] {
+        let env = GbTestEnv::new();
+        let mut script = vec![
+            response("GET", "", PR, "200 OK", &current()),
+            response("GET", "", TAG, status, &label),
+        ];
+        if noop {
+            script.push(response(
+                "GET",
+                "",
+                LABELS,
+                "200 OK",
+                &json!([{"name":"ready"}]),
+            ));
+        }
+        let (port, server) = spawn_scripted_server(script);
+        let mut cmd = env.repo_api_command(format!("127.0.0.1:{port}"), "alice/project");
+        cmd.args([
+            "pr",
+            "edit",
+            "5",
+            "--add-label",
+            "ready",
+            "--remove-label",
+            "missing",
+        ]);
+        if !noop {
+            cmd.args(["--title", "New"]);
+        }
+        let output = cmd.output().unwrap();
+        if noop {
+            assert_success(&output);
+        } else {
+            assert_failure(&output);
+            assert!(stderr(&output).contains("No"));
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn pr_label_readback_failure_reports_partial_progress_and_stops_before_add() {
+    for json_errors in [false, true] {
+        let env = GbTestEnv::new();
+        let mut updated = current();
+        updated["title"] = json!("New");
+        let old = json!([{"name":"old"}]);
+        let (port, server) = spawn_scripted_server(vec![
+            response("GET", "", PR, "200 OK", &current()),
+            response("GET", "", TAG, "200 OK", &json!({"name":"ready"})),
+            response("GET", "", LABELS, "200 OK", &old),
+            response("PATCH", "", PR, "200 OK", &updated),
+            response("GET", "", PR, "200 OK", &updated),
+            response("DELETE", "", &format!("{LABELS}/old"), "200 OK", &json!([])),
+            response("GET", "", LABELS, "200 OK", &old),
+        ]);
+        let mut cmd = env.repo_api_command(format!("127.0.0.1:{port}"), "alice/project");
+        if json_errors {
+            cmd.arg("--json-errors");
+        }
+        let output = cmd
+            .args([
+                "pr",
+                "edit",
+                "5",
+                "--title",
+                "New",
+                "--add-label",
+                "ready",
+                "--remove-label",
+                "old",
+            ])
+            .output()
+            .unwrap();
+        assert_failure(&output);
+        server.join().unwrap();
+        let message = stderr(&output);
+        let expected = [
+            ("pr.title_body_state", "succeeded"),
+            ("label.remove:old", "unverified"),
+            ("label.add", "not_attempted"),
+        ];
+        if json_errors {
+            let error: Value = serde_json::from_str(&message).unwrap();
+            for (i, (name, status)) in expected.into_iter().enumerate() {
+                let op = &error["error"]["operations"][i];
+                assert_eq!(op["operation"], name);
+                assert_eq!(op["status"], status);
+            }
+        } else {
+            for (name, status) in expected {
+                assert!(message.contains(&format!("{name}={status}")), "{message}");
+            }
+        }
+    }
+}
