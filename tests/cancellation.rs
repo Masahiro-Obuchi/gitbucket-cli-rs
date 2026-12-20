@@ -47,23 +47,62 @@ fn signals_and_ctrl_c_cancel_hostname_and_password_prompts() {
 
 #[test]
 fn webhook_delete_prompt_is_cancellable() {
-    use support::mock_http::{spawn_scripted_server, ScriptedResponse};
-    let hook = r#"{"id":7,"events":["push"],"config":{"content_type":"json","url":"https://example.org"}}"#;
-    let (port, server) = spawn_scripted_server(vec![
-        ScriptedResponse::json(
-            "GET /api/v3/repos/a/b/hooks HTTP/1.1",
-            "200 OK",
-            &format!("[{hook}]"),
-        ),
-        ScriptedResponse::json("GET /api/v3/repos/a/b/hooks/7 HTTP/1.1", "200 OK", hook),
-    ]);
+    use support::mock_http::{read_request, write_response};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (done, exited) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || {
+        let hook = r#"{"id":7,"events":["push"],"config":{"content_type":"json","url":"https://example.org"}}"#;
+        let list = format!("[{hook}]");
+        let mut requests = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut finished = false;
+        loop {
+            assert!(Instant::now() < deadline, "webhook mock timed out");
+            let (mut stream, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    // Drain queued requests even if the CLI exited before we accepted them.
+                    if finished {
+                        return requests;
+                    }
+                    finished = !matches!(
+                        exited.recv_timeout(Duration::from_millis(10)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    );
+                    continue;
+                }
+                Err(err) => panic!("webhook mock failed: {err}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            let timeout = Some(Duration::from_secs(2));
+            stream.set_read_timeout(timeout).unwrap();
+            stream.set_write_timeout(timeout).unwrap();
+            let request = read_request(&mut stream);
+            let (status, body) = match (request.method.as_str(), request.target.as_str()) {
+                ("GET", "/api/v3/repos/a/b/hooks") => ("200 OK", list.as_str()),
+                ("GET", "/api/v3/repos/a/b/hooks/7") => ("200 OK", hook),
+                _ => ("400 Bad Request", ""),
+            };
+            requests.push(format!("{} {}", request.method, request.target));
+            write_response(&mut stream, status, &[], body);
+        }
+    });
     let env = GbTestEnv::new();
-    let mut command = env.repo_api_command(format!("127.0.0.1:{port}"), "a/b");
+    let mut command = env.repo_api_command(address.to_string(), "a/b");
     command
         .env_remove("GB_JSON_ERRORS")
         .args(["webhook", "delete", "7"]);
     cancel_prompt(command, "Delete webhook 7", Some(libc::SIGTERM));
-    assert!(server.join().unwrap().iter().all(|r| r.method == "GET"));
+    done.send(()).unwrap();
+    assert_eq!(
+        server.join().unwrap(),
+        [
+            "GET /api/v3/repos/a/b/hooks",
+            "GET /api/v3/repos/a/b/hooks/7"
+        ]
+    );
 }
 
 fn cancel_prompt(mut command: std::process::Command, expected: &str, signal: Option<i32>) {
