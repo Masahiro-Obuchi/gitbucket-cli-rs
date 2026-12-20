@@ -49,6 +49,7 @@ gb pr comment 42 --edit-last --editor
 gb pr comment list 42 --kind all --json
 gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage
 gb pr comment list 42 --json-fields comment_coverage
+gb pr comment list 42 --json-fields comment_coverage.discussion.count,comment_coverage.review.count
 gb pr comment edit 42 --kind discussion --id 123 --body-file update.md --json
 gb pr view 42 --comments --kind review
 ```

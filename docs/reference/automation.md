@@ -72,9 +72,16 @@ gb issue list --state open --json-fields number,title,user.login
 gb pr comment list 42 --kind all --json
 gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage
 gb pr comment list 42 --json-fields comment_coverage
+gb pr comment list 42 --json-fields comment_coverage.discussion.count,comment_coverage.review.count
 ```
 
 Field selection only changes the rendered output. PR lists still hydrate canonical details, and view commands need `--comments` to add comment data. Use `--kind` to limit which sources are read. Selecting only `comment_coverage` still reads both by default. Each source has a `count` of returned records, including zero, or null if unavailable or excluded.
+
+When a count is null, include the corresponding status to distinguish a failed read from a source you skipped.
+
+```sh
+gb pr comment list 42 --json-fields comment_coverage.discussion.status,comment_coverage.discussion.count,comment_coverage.review.status,comment_coverage.review.count
+```
 
 ### Selected sources and explicit transformations
 
