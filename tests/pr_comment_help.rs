@@ -55,7 +55,9 @@ fn both_help_forms_distinguish_sources_and_output_fields() {
                 assert!(text.contains(term), "{text}");
             }
             if flag == "--help" {
-                assert!(text.contains("count") && text.contains("null"), "{text}");
+                for term in ["count of 0", "null count", "unavailable or not requested"] {
+                    assert!(text.contains(term), "{text}");
+                }
             }
         }
     }
