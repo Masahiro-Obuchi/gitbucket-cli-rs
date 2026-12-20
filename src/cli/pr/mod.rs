@@ -49,7 +49,7 @@ pub enum PrCommand {
     View {
         /// PR number
         number: u64,
-        /// Include discussion and visible reviews. JSON adds comment_details, review_comments and comment_coverage
+        /// Include selected comments and comment_coverage. View JSON omits unrequested comment arrays
         #[arg(long, short)]
         comments: bool,
         /// Fetch discussion (comment_details), review (review_comments via Web), or both (default all)

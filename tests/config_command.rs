@@ -420,3 +420,23 @@ user = "alice"
     let config = fs::read_to_string(env.path().join("config.toml")).unwrap();
     assert!(!config.contains("default_host"));
 }
+
+#[test]
+fn unset_host_help_explains_global_default_removal() {
+    let env = GbTestEnv::new();
+    for flag in ["-h", "--help"] {
+        let output = env
+            .command()
+            .args(["config", "unset", "host", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let help = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            help.contains(
+                "Removing the global default host also clears the global default-host setting"
+            ),
+            "{help}"
+        );
+    }
+}

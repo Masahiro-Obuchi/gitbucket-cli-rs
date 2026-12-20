@@ -117,9 +117,9 @@ pub enum ConfigSetKey {
 pub enum ConfigUnsetKey {
     /// Clear the selected profile's default repository
     DefaultRepo,
-    /// Remove credentials only from the selected scope
+    /// Remove a saved host entry from the selected scope
     Host {
-        /// Saved host or base URL whose credentials to remove
+        /// Host or base URL to remove. Removing the global default host also clears the global default-host setting
         #[arg(long = "host", value_name = "HOST_OR_URL")]
         host: String,
     },
