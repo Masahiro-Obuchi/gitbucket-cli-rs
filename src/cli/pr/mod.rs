@@ -292,7 +292,7 @@ impl Args for CheckedEditTarget {
 impl clap::FromArgMatches for CheckedEditTarget {
     fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
         let target = EditTargetArgs::from_arg_matches(matches)?;
-        if target.kind == "discussion" && (target.web || target.commit.is_some()) {
+        if target.kind == EditCommentKind::Discussion && (target.web || target.commit.is_some()) {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
                 "--web and --commit are only valid for inline edits",
@@ -307,11 +307,17 @@ impl clap::FromArgMatches for CheckedEditTarget {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum EditCommentKind {
+    Inline,
+    Discussion,
+}
+
 #[derive(Args)]
 pub struct EditTargetArgs {
     pub number: u64,
-    #[arg(long, value_parser = ["inline", "discussion"])]
-    pub kind: String,
+    #[arg(long, value_enum)]
+    pub kind: EditCommentKind,
     #[arg(long)]
     pub id: u64,
     /// Expected full saved PR head SHA (inline only)
@@ -466,40 +472,42 @@ pub async fn run(
                 body,
                 body_file,
                 editor,
-            }) => {
-                if target.kind == "discussion" {
-                    return write::edit_discussion(
+            }) => match target.kind {
+                EditCommentKind::Discussion => {
+                    write::edit_discussion(
                         cli_hostname,
                         cli_repo,
                         cli_profile,
                         target,
                         super::input::body(body, body_file, editor).await?,
                     )
-                    .await;
+                    .await
                 }
-                let target = ReviewTargetArgs {
-                    number: target.number,
-                    kind: target.kind,
-                    id: target.id,
-                    commit: target.commit,
-                    web: target.web,
-                    json: target.json,
-                };
-                review_write::run(
-                    cli_hostname,
-                    cli_repo,
-                    cli_profile,
-                    review_write::Request::identified(
-                        target,
-                        review_write::Action::Edit,
-                        body,
-                        body_file,
-                        editor,
-                        None,
-                    ),
-                )
-                .await
-            }
+                EditCommentKind::Inline => {
+                    let target = ReviewTargetArgs {
+                        number: target.number,
+                        kind: "inline".into(),
+                        id: target.id,
+                        commit: target.commit,
+                        web: target.web,
+                        json: target.json,
+                    };
+                    review_write::run(
+                        cli_hostname,
+                        cli_repo,
+                        cli_profile,
+                        review_write::Request::identified(
+                            target,
+                            review_write::Action::Edit,
+                            body,
+                            body_file,
+                            editor,
+                            None,
+                        ),
+                    )
+                    .await
+                }
+            },
             Some(PrCommentCommand::Reply {
                 target,
                 body,
