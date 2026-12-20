@@ -425,13 +425,7 @@ user = "alice"
 fn unset_host_help_explains_global_default_removal() {
     let env = GbTestEnv::new();
     for flag in ["-h", "--help"] {
-        let output = env
-            .command()
-            .args(["config", "unset", "host", flag])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let help = String::from_utf8_lossy(&output.stdout);
+        let help = env.help(&["config", "unset", "host"], flag);
         assert!(
             help.contains(
                 "Removing the global default host also clears the global default-host setting"
