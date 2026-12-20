@@ -22,6 +22,14 @@ The verified server advertises review URLs but `/pulls/N/comments` returns 404; 
 
 `pr comment list --json` returns `comments`, `review_comments` and `comment_coverage`. `pr view --comments --json` adds coverage and the requested arrays `comment_details` and `review_comments`. It preserves all API fields, including any `comments` value. Field name collisions return an error.
 
+In list output, `comments` contains ordinary discussion only. In both commands, `comment_coverage.discussion.count` and `comment_coverage.review.count` measure the respective arrays before `--json-fields` selection. The review count covers the visible conversation. It cannot establish the size of the stored review history.
+
+| Example | Discussion status / count | Review status / count |
+| --- | --- | --- |
+| One discussion comment and five visible reviews | `complete` / 1 | `complete_for_scope` / 5 |
+| Empty discussion and failed review read | `complete` / 0 | `unavailable` / null |
+| Discussion only (`--kind discussion`) | `complete` / 1 | `not_requested` / null |
+
 An empty array means the source was read successfully and contained zero comments. A null value with coverage status `unavailable` means the read failed. Inspect `reason` for the cause, such as `web_password_required` or `unsupported_markup`. A filtered source has status `not_requested`, with a null value in list JSON and an omitted field in view JSON. Scripts that require ordinary discussion alone can pass `--kind discussion` and check `comment_coverage.discussion.status` before interpreting the array.
 
 With `--kind all`, a successful read of either source produces results with exit 0 and reports any unavailable source. If every requested source fails, the command exits 1 with an error. Invalid PR targets and cancellation fail the command.
