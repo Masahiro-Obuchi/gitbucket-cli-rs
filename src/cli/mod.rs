@@ -86,3 +86,32 @@ pub enum Commands {
 }
 
 pub(crate) mod input;
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::{Command, CommandFactory};
+
+    #[test]
+    fn public_arguments_have_help() {
+        fn check(command: &Command, path: &str) {
+            for arg in command.get_arguments() {
+                if !arg.is_hide_set() && !matches!(arg.get_id().as_str(), "help" | "version") {
+                    assert!(
+                        arg.get_help()
+                            .is_some_and(|text| !text.to_string().trim().is_empty()),
+                        "{path} {arg} lacks help"
+                    );
+                }
+            }
+            for child in command
+                .get_subcommands()
+                .filter(|child| !child.is_hide_set())
+            {
+                check(child, &format!("{path} {}", child.get_name()));
+            }
+        }
+        let cli = Cli::command();
+        check(&cli, cli.get_name());
+    }
+}
