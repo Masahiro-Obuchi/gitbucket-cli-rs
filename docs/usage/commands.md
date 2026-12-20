@@ -80,7 +80,7 @@ gb label edit reviewed --color 123abc --web
 gb label delete reviewed --yes
 ```
 
-Label creation and rename use REST and verify stored values. Rename supplies the current color when `--color` is omitted. Colors accept six hex digits with an optional `#`. A no-op edit sends no mutation.
+Use six hexadecimal digits for colors, optionally prefixed with `#`. Renaming preserves the current color unless you specify another. On GitBucket 4.44, pass `--web` to allow an in-place color change when REST rejects an unchanged name. Setting or clearing descriptions is unsupported and prevents the entire edit. See [label API limits](../reference/gitbucket-compatibility.md#label-api).
 
 For Issue and PR edits, repeat label options or separate names with commas. Spaces count, so use `bug,urgent` unless the second name starts with a space. Create labels before adding them. Unsafe path segments are rejected. Duplicate names count once and adding wins over removing the same name. Label-only edits need only API credentials and preserve unrelated labels. If a combined edit fails, inspect the target before retrying because earlier changes can persist.
 
@@ -98,11 +98,7 @@ gb milestone delete 7 --yes
 
 Milestone lists accept `open`, `closed`, or `all`. Edits preserve unspecified title, state, description, and the exact existing due timestamp. Use `--description ''` or `--due-on ''` to clear a field. Explicit `--due-on` values accept `YYYY-MM-DD` or RFC3339 and use the calendar-date portion at midnight UTC for REST; leaving the option out does not renormalize stored times.
 
-REST is tried first for create/edit/delete. GitBucket 4.44.0 requires a complete replacement for milestone PATCH and restricts REST titles to at most 100 ASCII letters/digits or `-+_.`. `gb` merges the current values before PATCH, and uses JSON `null` to clear description/due date. An ordinary `404`, missing milestone, or permission failure does not trigger Web sign-in. Delete uses REST only; the pinned server treats deleting an already absent milestone as success.
-
-Japanese and space-containing titles are retained exactly. If REST rejects such a title with its known validation response, `gb` confirms the target still exists (or checks the repository's milestone list for creation), then uses the Web route; this can require `GB_USER` / `GB_PASSWORD`. A server that accepts the title over REST needs no Web credentials. Web create/edit results are checked before success is printed; if verification fails, inspect the milestone before retrying.
-
-The Web form trims leading/trailing characters through U+0020 (ASCII controls and space), and accepts only calendar dates. Other Unicode spacing in nonblank titles and descriptions is retained. Content edits are refused before Web authentication if they would trim text or resend an existing due timestamp without an explicit `--due-on` setting/clear. Set that option explicitly or change to a REST-compatible title. State-only Web actions do not resubmit description or due date. A Web date is interpreted by the server's form; if its timezone produces a different instant, verification reports the mismatch instead of success. Concurrent edits can still race between the initial read and replacement; this is not a server-side conditional update.
+Titles containing spaces or Japanese characters may require Web credentials (`GB_USER` and `GB_PASSWORD`). Web content edits can fail if the form would trim text or change an existing timestamp. Specify or clear `--due-on` explicitly when needed. Inspect the milestone before retrying an unverified change. See [milestone update constraints](../reference/gitbucket-compatibility.md#milestone-updates).
 
 ## Browser access
 
