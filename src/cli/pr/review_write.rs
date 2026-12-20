@@ -276,25 +276,15 @@ pub(super) async fn reconcile(
     body_file: PathBuf,
     json: bool,
 ) -> Result<()> {
-    use crate::config::review_receipt::{digest, Handoff};
+    use crate::config::review_receipt::Handoff;
     let input = crate::cli::input::body(None, Some(body_file), false).await?;
     let body = normalized_body(&crate::cli::input::comment(input).await?)?;
     let handoff = Handoff::load(&receipt, &body)?;
     let ctx = RepoContext::resolve(host, repo, profile)?;
     let instance = ctx.client.web_url("");
-    if handoff.number != number
-        || handoff.repository != format!("{}/{}", ctx.owner, ctx.repo)
-        || handoff.instance_hash != digest(&instance)?
-    {
-        return Err(invalid(
-            "Receipt does not match selected instance, repository or PR.",
-        ));
-    }
+    handoff.check_target(&instance, &format!("{}/{}", ctx.owner, ctx.repo), number)?;
     let saved = load_saved_pull_request(&ctx.client, &ctx.owner, &ctx.repo, number).await?;
-    if saved.snapshot.base.as_str() != handoff.base || saved.snapshot.head.as_str() != handoff.head
-    {
-        return Err(invalid("Saved comparison differs from receipt."));
-    }
+    handoff.check_comparison(&saved.snapshot)?;
     let session = crate::api::web::GitBucketWebSession::existing(instance, &handoff.actor).await?;
     let writer = Writer {
         client: &ctx.client,
@@ -303,7 +293,10 @@ pub(super) async fn reconcile(
         repo: &ctx.repo,
         snapshot: &saved.snapshot,
     };
-    let result = writer.reconcile(handoff, &body).await?;
+    let result = writer.reconcile(handoff, &body).await.map_err(|source| crate::error::GbError::Context {
+        context: "Reconciliation posted no comment and created no local reservation. Inspect the PR before submitting another comment".into(),
+        source: Box::new(source),
+    })?;
     if json {
         crate::output::print_json(&result)?;
     } else {

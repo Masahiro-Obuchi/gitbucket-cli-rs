@@ -147,7 +147,10 @@ impl Writer<'_> {
     ) -> Result<ReviewComment> {
         let rows = self.rows().await?;
         self.verify_rows(&rows, receipt, id, position, body, parent)
-            .await
+            .await.map_err(|source| GbError::Context {
+                context: "The intent is reserved in this configuration. Inspect the PR before choosing a new --request-id".into(),
+                source: Box::new(source),
+            })
     }
 
     async fn verify_rows(
@@ -181,9 +184,7 @@ impl Writer<'_> {
             };
             return Err(GbError::ReviewWrite {
                 cause,
-                message: format!(
-                    "Could not uniquely confirm the submitted review. {reason} The intent is reserved; it will not be posted again automatically. Inspect the PR before choosing a new --request-id."
-                ),
+                message: format!("Could not uniquely confirm the submitted review. {reason}"),
             });
         }
         let row = candidates.remove(0);
@@ -203,11 +204,7 @@ impl Writer<'_> {
         handoff: review_receipt::Handoff,
         body: &str,
     ) -> Result<WriteResult> {
-        let position = InlinePosition {
-            path: handoff.path,
-            old_line: handoff.old_line,
-            new_line: handoff.new_line,
-        };
+        let position = handoff.position();
         let rows = self.rows().await?;
         let parent = handoff
             .reply_to
@@ -269,6 +266,11 @@ impl Writer<'_> {
         )?;
         let action = if parent.is_some() { "reply" } else { "create" };
         if let Some(path) = receipt_out {
+            let InlinePosition {
+                path: file,
+                old_line,
+                new_line,
+            } = position.clone();
             review_receipt::Handoff {
                 version: 1,
                 instance_hash: review_receipt::digest(&self.client.web_url(""))?,
@@ -278,9 +280,9 @@ impl Writer<'_> {
                 action:action.into(),
                 base:self.snapshot.base.as_str().into(),
                 head:self.snapshot.head.as_str().into(),
-                path:position.path.clone(),
-                old_line:position.old_line,
-                new_line:position.new_line,
+                path:file,
+                old_line,
+                new_line,
                 reply_to:parent.map(|r|r.identity.id),
                 before_ids:receipt.before_ids.clone(),
                 fingerprint:String::new(),

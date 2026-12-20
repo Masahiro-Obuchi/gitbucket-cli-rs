@@ -1,5 +1,8 @@
 //! Immutable, durable intent reservation: an uncertain request is never resent.
-use crate::domain::review_write::invalid;
+use crate::domain::{
+    pull_request::PullRequestSnapshot,
+    review_write::{invalid, InlinePosition},
+};
 use crate::error::Result;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -127,6 +130,33 @@ pub(crate) struct Handoff {
 }
 
 impl Handoff {
+    pub fn position(&self) -> InlinePosition {
+        InlinePosition {
+            path: self.path.clone(),
+            old_line: self.old_line,
+            new_line: self.new_line,
+        }
+    }
+
+    pub fn check_target(&self, instance: &str, repository: &str, number: u64) -> Result<()> {
+        if self.number != number
+            || self.repository != repository
+            || self.instance_hash != digest(&instance)?
+        {
+            return Err(invalid(
+                "Receipt does not match selected instance, repository or PR.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn check_comparison(&self, snapshot: &PullRequestSnapshot) -> Result<()> {
+        if snapshot.base.as_str() != self.base || snapshot.head.as_str() != self.head {
+            return Err(invalid("Saved comparison differs from receipt."));
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<()> {
         crate::domain::review_write::validate_path(&self.path)?;
         if self.version != 1

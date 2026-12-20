@@ -138,6 +138,9 @@ fn portable_receipt_checks_only_with_get() {
             for reason in ["No matching visible comment", "Multiple matching comments"] {
                 let output = run();
                 assert_failure(&output);
+                let message = String::from_utf8_lossy(&output.stderr);
+                assert!(message.contains("posted no comment and created no local reservation"));
+                assert!(!message.contains("intent is reserved"));
                 assert!(
                     String::from_utf8_lossy(&output.stderr).contains(reason),
                     "{output:?}"
