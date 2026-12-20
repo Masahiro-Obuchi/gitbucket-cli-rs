@@ -162,6 +162,17 @@ pub enum PrCommand {
         /// PR number
         number: u64,
     },
+    /// Fetch the saved base and head commits without checking out a branch
+    #[command(
+        after_long_help = "Requires a local Git repository. Updates Git objects and private refs under refs/gb/pr-targets/. Verifies both commits without guaranteeing full history in shallow clones."
+    )]
+    Fetch {
+        /// PR number
+        number: u64,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// View the diff of a pull request
     #[command(
         after_long_help = "Requires a local Git repository. Compares the saved base and head. See docs/reference/pull-request-snapshots.md."
@@ -209,12 +220,18 @@ pub struct PrCommentArgs {
     /// Expected full saved PR head SHA; defaults to the head read at start
     #[arg(long, requires = "file")]
     pub commit: Option<String>,
+    /// Expected full saved PR base SHA, paired with --commit
+    #[arg(long, requires_all = ["file", "commit"])]
+    pub base_commit: Option<String>,
     /// Explicitly permit Cookie-authenticated inline Web writes
     #[arg(long, requires = "file")]
     pub web: bool,
     /// Stable retry key; a new key permits an intentional identical submission
     #[arg(long, requires = "file")]
     pub request_id: Option<String>,
+    /// Save a private handoff receipt before posting (new file only)
+    #[arg(long, requires = "file", value_name = "FILE")]
+    pub receipt_out: Option<std::path::PathBuf>,
     /// Edit your last ordinary discussion comment instead of adding a new one
     #[arg(long)]
     pub edit_last: bool,
@@ -252,6 +269,20 @@ pub enum PrCommentCommand {
         editor: bool,
         #[arg(long)]
         request_id: Option<String>,
+        /// Save a private handoff receipt before posting (new file only)
+        #[arg(long, value_name = "FILE")]
+        receipt_out: Option<std::path::PathBuf>,
+    },
+    /// Check a trusted receipt using GET only and an existing GB_WEB_COOKIE session
+    Reconcile {
+        number: u64,
+        #[arg(long, value_name = "FILE")]
+        receipt: std::path::PathBuf,
+        /// Original UTF-8 body file or - for stdin
+        #[arg(long, value_name = "FILE|-")]
+        body_file: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
     },
     /// Delete your current inline comment
     Delete(ReviewTargetArgs),
@@ -463,8 +494,13 @@ pub async fn run(
         PrCommand::Checkout { number } => {
             checkout::checkout(cli_hostname, cli_repo, cli_profile, number).await
         }
+        PrCommand::Fetch { number, json } => {
+            let ctx = super::common::RepoContext::resolve(cli_hostname, cli_repo, cli_profile)?;
+            worktree::fetch(&ctx, number, json).await
+        }
         PrCommand::Diff { number, no_pager } => {
-            worktree::diff(cli_hostname, cli_repo, cli_profile, number, no_pager).await
+            let ctx = super::common::RepoContext::resolve(cli_hostname, cli_repo, cli_profile)?;
+            worktree::diff(&ctx, number, no_pager).await
         }
         PrCommand::Comment(args) => match args.command {
             Some(PrCommentCommand::Edit {
@@ -508,12 +544,30 @@ pub async fn run(
                     .await
                 }
             },
+            Some(PrCommentCommand::Reconcile {
+                number,
+                receipt,
+                body_file,
+                json,
+            }) => {
+                review_write::reconcile(
+                    cli_hostname,
+                    cli_repo,
+                    cli_profile,
+                    number,
+                    receipt,
+                    body_file,
+                    json,
+                )
+                .await
+            }
             Some(PrCommentCommand::Reply {
                 target,
                 body,
                 body_file,
                 editor,
                 request_id,
+                receipt_out,
             }) => {
                 review_write::run(
                     cli_hostname,
@@ -526,7 +580,8 @@ pub async fn run(
                         body_file,
                         editor,
                         request_id,
-                    ),
+                    )
+                    .with_receipt(receipt_out),
                 )
                 .await
             }

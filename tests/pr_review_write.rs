@@ -179,6 +179,10 @@ fn script(base: &str, head: &str, mode: &str) -> Vec<ScriptedResponse> {
     if mode == "head-before" {
         return with_verified_web_session(frames);
     }
+    if mode == "base-before" {
+        frames.push(get_pr(head, head));
+        return with_verified_web_session(frames);
+    }
     frames.push(pr());
     let url = format!("/bucket/alice/project/commit/{head}/comment/_data/new");
     let post = match mode {
@@ -225,7 +229,9 @@ fn script(base: &str, head: &str, mode: &str) -> Vec<ScriptedResponse> {
         ),
     ));
     if mode != "wrong-body" {
-        frames.push(if mode == "head-after" {
+        frames.push(if mode == "base-after" {
+            get_pr(head, head)
+        } else if mode == "head-after" {
             get_pr(base, &"b".repeat(40))
         } else {
             pr()
@@ -286,8 +292,10 @@ fn inline_command(
             "new body",
             "--json",
         ]);
-    if let Some(commit) = extra.windows(2).find(|v| v[0] == "--commit") {
-        command.args(["--commit", commit[1]]);
+    for flag in ["--commit", "--base-commit"] {
+        if let Some(pair) = extra.windows(2).find(|v| v[0] == flag) {
+            command.args(pair);
+        }
     }
     command
 }
@@ -464,7 +472,7 @@ fn inherited_case_insensitive_pathspecs_do_not_select_another_file() {
 fn create_uses_saved_coordinates_cookie_actor_and_verified_raw_body() {
     let (env, base, head) = fixture();
     let (port, server) = spawn_scripted_server(script(&base, &head, "success"));
-    let output = invoke(&env, port, &[]);
+    let output = invoke(&env, port, &["--commit", &head, "--base-commit", &base]);
     assert_success(&output);
     let requests = server.join().unwrap();
     assert_eq!(posts(&requests), 1);
@@ -598,6 +606,8 @@ fn rejection_or_failed_verification_never_reports_success_and_retains_transport_
         "cut-unverified",
         "head-before",
         "head-after",
+        "base-before",
+        "base-after",
     ] {
         let (env, base, head) = fixture();
         let (port, server) = spawn_scripted_server(script(&base, &head, mode));
@@ -605,8 +615,14 @@ fn rejection_or_failed_verification_never_reports_success_and_retains_transport_
         assert_failure(&output);
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-        if mode != "head-before" && mode != "rejected" {
+        if !matches!(mode, "head-before" | "base-before" | "rejected") {
             assert_eq!(error["error"]["outcome"], "unverified", "{mode}: {error}");
+        }
+        if mode == "wrong-body" {
+            let message = error["error"]["message"].as_str().unwrap();
+            assert!(message.contains("intent is reserved in this configuration"));
+            assert!(!message.contains("Reconciliation posted no comment"));
+            assert_eq!(error["error"]["cause"], "body_mismatch");
         }
         if mode == "rejected" {
             assert_eq!(error["error"]["operations"][0]["status"], "failed");
@@ -620,7 +636,7 @@ fn rejection_or_failed_verification_never_reports_success_and_retains_transport_
         }
         assert_eq!(
             posts(&server.join().unwrap()),
-            if mode == "head-before" { 0 } else { 1 }
+            if mode.ends_with("-before") { 0 } else { 1 }
         );
     }
 }
@@ -649,6 +665,39 @@ fn pending_intent_is_only_reconciled_on_retry_and_never_resubmitted() {
         true
     );
     assert_eq!(posts(&server.join().unwrap()), 1);
+}
+
+#[test]
+fn expected_comparison_requires_both_ids_and_rejects_drift_before_login() {
+    let (env, base, head) = fixture();
+    let missing_head = invoke(&env, 1, &["--base-commit", &base]);
+    assert_failure(&missing_head);
+    assert_eq!(missing_head.status.code(), Some(2));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&missing_head.stderr).unwrap()["error"]["cause"],
+        "missing_argument"
+    );
+    for (expected_base, expected_head, message) in [
+        (head.as_str(), head.as_str(), "--base-commit"),
+        (base.as_str(), base.as_str(), "--commit"),
+        ("abc", head.as_str(), "nonzero"),
+        (
+            "0000000000000000000000000000000000000000",
+            head.as_str(),
+            "nonzero",
+        ),
+    ] {
+        let (port, server) =
+            spawn_scripted_server(vec![get_pr(&base, &head), get_pr(&base, &head)]);
+        let output = invoke(
+            &env,
+            port,
+            &["--base-commit", expected_base, "--commit", expected_head],
+        );
+        assert_failure(&output);
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+        assert_eq!(server.join().unwrap().len(), 2);
+    }
 }
 
 #[test]
@@ -958,3 +1007,6 @@ fn reply_to_another_author_adds_at_the_validated_group_and_does_not_edit_the_par
     assert_eq!(posts(&requests), 1);
     assert!(!requests.iter().any(|r| r.target.contains("/edit/1")));
 }
+
+#[path = "pr_review_write/reconcile.rs"]
+mod reconcile;

@@ -146,18 +146,46 @@ impl Writer<'_> {
         parent: Option<&ReviewComment>,
     ) -> Result<ReviewComment> {
         let rows = self.rows().await?;
+        self.verify_rows(&rows, receipt, id, position, body, parent)
+            .await.map_err(|source| GbError::Context {
+                context: "The intent is reserved in this configuration. Inspect the PR before choosing a new --request-id".into(),
+                source: Box::new(source),
+            })
+    }
+
+    async fn verify_rows(
+        &self,
+        rows: &[ReviewComment],
+        receipt: &Receipt,
+        id: Option<u64>,
+        position: &InlinePosition,
+        body: &str,
+        parent: Option<&ReviewComment>,
+    ) -> Result<ReviewComment> {
         let mut candidates = Vec::new();
+        let mut body_mismatch = false;
         for row in rows {
             if !receipt.before_ids.contains(&row.identity.id)
                 && id.is_none_or(|id| id == row.identity.id)
-                && self.exact(&row, position)
-                && self.raw_matches(row.identity.id, body).await?
+                && self.exact(row, position)
             {
-                candidates.push(row);
+                if self.raw_matches(row.identity.id, body).await? {
+                    candidates.push(row);
+                } else {
+                    body_mismatch = true;
+                }
             }
         }
         if candidates.len() != 1 {
-            return Err(invalid("Could not uniquely confirm the submitted review. The intent is reserved; it will not be posted again automatically. Inspect the PR before choosing a new --request-id."));
+            let (cause, reason) = match (candidates.len(), body_mismatch) {
+                (0, true) => ("body_mismatch", "The stored Markdown differs."),
+                (0, false) => ("no_match", "No matching visible comment."),
+                _ => ("ambiguous_match", "Multiple matching comments."),
+            };
+            return Err(GbError::ReviewWrite {
+                cause,
+                message: format!("Could not uniquely confirm the submitted review. {reason}"),
+            });
         }
         let row = candidates.remove(0);
         if let Some(parent) = parent {
@@ -168,8 +196,38 @@ impl Writer<'_> {
             }
         }
         self.check_snapshot().await?;
-        Ok(row)
+        Ok(row.clone())
     }
+
+    pub async fn reconcile(
+        &self,
+        handoff: review_receipt::Handoff,
+        body: &str,
+    ) -> Result<WriteResult> {
+        let position = handoff.position();
+        let rows = self.rows().await?;
+        let parent = handoff
+            .reply_to
+            .map(|id| self.selected(&rows, id))
+            .transpose()?;
+        if let Some(parent) = parent {
+            if self.current_position(parent)? != position {
+                return Err(invalid("Reply target position changed."));
+            }
+        }
+        let receipt = Receipt {
+            before_ids: handoff.before_ids,
+            fingerprint: handoff.fingerprint,
+        };
+        let row = self
+            .verify_rows(&rows, &receipt, None, &position, body, parent)
+            .await?;
+        let mut result = self.result("reconcile", row, true, parent);
+        result.verification = "receipt_saved_comparison_position_and_raw_body";
+        result.review = None;
+        Ok(result)
+    }
+
     pub async fn create(
         &self,
         before: &[ReviewComment],
@@ -177,7 +235,7 @@ impl Writer<'_> {
         diff: &str,
         body: &str,
         parent: Option<&ReviewComment>,
-        request_id: Option<&str>,
+        (request_id, receipt_out): (Option<&str>, Option<&std::path::Path>),
     ) -> Result<WriteResult> {
         if request_id.is_some_and(|id| id.is_empty() || id.len() > 128) {
             return Err(invalid("--request-id must contain 1 to 128 bytes."));
@@ -207,6 +265,35 @@ impl Writer<'_> {
             before.iter().map(|r| r.identity.id).collect(),
         )?;
         let action = if parent.is_some() { "reply" } else { "create" };
+        if let Some(path) = receipt_out {
+            let InlinePosition {
+                path: file,
+                old_line,
+                new_line,
+            } = position.clone();
+            review_receipt::Handoff {
+                version: 1,
+                instance_hash: review_receipt::digest(&self.client.web_url(""))?,
+                repository: format!("{}/{}",self.owner,self.repo),
+                number:self.snapshot.number,
+                actor:self.session.principal().into(),
+                action:action.into(),
+                base:self.snapshot.base.as_str().into(),
+                head:self.snapshot.head.as_str().into(),
+                path:file,
+                old_line,
+                new_line,
+                reply_to:parent.map(|r|r.identity.id),
+                before_ids:receipt.before_ids.clone(),
+                fingerprint:String::new(),
+            }
+            .save(path, body)
+            .map_err(|err| {
+                invalid(format!(
+                    "Cannot save --receipt-out: {err}. Intent reserved. No comment was sent on this run. Retry the same intent in this config with a new output path to check only. Inspect the PR before using a new --request-id."
+                ))
+            })?;
+        }
         if !fresh {
             let row = self
                 .confirmed(&receipt, None, position, body, parent)
