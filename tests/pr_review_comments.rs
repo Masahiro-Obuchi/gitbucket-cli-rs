@@ -22,36 +22,73 @@ fn get(path: &str, value: &Value) -> ScriptedResponse {
     )
 }
 
-fn review_only(mode: &str) -> bool {
-    matches!(
-        mode,
-        "review-only"
-            | "bad-layout"
-            | "expired"
-            | "redirect-login"
-            | "http"
-            | "public-http"
-            | "head-changed"
-    )
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scenario {
+    All,
+    NoComments,
+    ReviewFailed,
+    DiscussionFailed,
+    BothFailed,
+    ReviewOnly,
+    BadLayout,
+    Expired,
+    RedirectLogin,
+    HttpError,
+    PublicHttp,
+    HeadChanged,
+    MissingForkDetails,
+    Collision,
+    PartialLayout,
+    PublicWhitespace,
+    PublicRead,
 }
 
-fn script(mode: &str) -> Vec<ScriptedResponse> {
+impl Scenario {
+    fn is_public(self) -> bool {
+        matches!(
+            self,
+            Self::PublicRead | Self::PublicWhitespace | Self::PublicHttp
+        )
+    }
+
+    fn review_only(self) -> bool {
+        matches!(
+            self,
+            Scenario::ReviewOnly
+                | Scenario::BadLayout
+                | Scenario::Expired
+                | Scenario::RedirectLogin
+                | Scenario::HttpError
+                | Scenario::PublicHttp
+                | Scenario::HeadChanged
+        )
+    }
+}
+
+fn script(mode: Scenario) -> Vec<ScriptedResponse> {
     let mut raw = pr(&"a".repeat(40));
-    if mode == "collision" {
+    if mode == Scenario::Collision {
         raw["review_comments"] = json!("server metadata");
     }
-    let mut frames = vec![get(PR, if mode == "empty" { &Value::Null } else { &raw })];
-    if mode == "empty" {
+    let mut frames = vec![get(
+        PR,
+        if mode == Scenario::MissingForkDetails {
+            &Value::Null
+        } else {
+            &raw
+        },
+    )];
+    if mode == Scenario::MissingForkDetails {
         frames[0] = ScriptedResponse::json(&format!("GET {PR} HTTP/1.1"), "200 OK", "");
         frames.push(get(
             "/bucket/api/v3/repos/alice/project/pulls?state=all",
             &json!([raw.clone()]),
         ));
     }
-    if !review_only(mode) {
+    if !mode.review_only() {
         frames.push(match mode {
-            "zero" | "review-failed" => get(DISCUSSION, &json!([])),
-            "discussion-failed" | "both-failed" => ScriptedResponse::json(
+            Scenario::NoComments | Scenario::ReviewFailed => get(DISCUSSION, &json!([])),
+            Scenario::DiscussionFailed | Scenario::BothFailed => ScriptedResponse::json(
                 &format!("GET {DISCUSSION} HTTP/1.1"),
                 "500 Internal Server Error",
                 "{}",
@@ -62,7 +99,10 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
             ),
         });
     }
-    if matches!(mode, "public-http" | "review-failed" | "both-failed") {
+    if matches!(
+        mode,
+        Scenario::PublicHttp | Scenario::ReviewFailed | Scenario::BothFailed
+    ) {
         frames.push(ScriptedResponse::html(
             &format!("GET {WEB} HTTP/1.1"),
             "500 Internal Server Error",
@@ -70,7 +110,7 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
         ));
         return frames;
     }
-    if !mode.starts_with("public") {
+    if !mode.is_public() {
         frames.push(ScriptedResponse::html(
             &format!("GET {WEB} HTTP/1.1"),
             "401 Unauthorized",
@@ -82,9 +122,9 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
         );
     }
     let status = match mode {
-        "expired" => "403 Forbidden",
-        "redirect-login" => "302 Found",
-        "http" => "500 Internal Server Error",
+        Scenario::Expired => "403 Forbidden",
+        Scenario::RedirectLogin => "302 Found",
+        Scenario::HttpError => "500 Internal Server Error",
         _ => "200 OK",
     };
     let partial = PAGE.replace(
@@ -95,23 +135,23 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
     let mut page = ScriptedResponse::html(
         &format!("GET {WEB} HTTP/1.1"),
         status,
-        if mode == "zero" {
+        if mode == Scenario::NoComments {
             r#"<ul id="pullreq-tab"><li class="active"><a href="/alice/project/pull/1">Conversation</a></li></ul><div id="comment-list"><div class="panel issue-comment-box"><div id="issueContent"></div></div></div>"#
-        } else if mode == "bad-layout" {
+        } else if mode == Scenario::BadLayout {
             "<html>unknown</html>"
-        } else if mode == "partial-layout" {
+        } else if mode == Scenario::PartialLayout {
             &partial
-        } else if mode == "public-whitespace" {
+        } else if mode == Scenario::PublicWhitespace {
             &whitespace
         } else {
             PAGE
         },
     );
-    if mode == "redirect-login" {
+    if mode == Scenario::RedirectLogin {
         page = page.with_header("location", "/bucket/signin");
     }
     frames.push(page);
-    if mode == "redirect-login" {
+    if mode == Scenario::RedirectLogin {
         frames.push(ScriptedResponse::html(
             "GET /bucket/signin HTTP/1.1",
             "200 OK",
@@ -120,9 +160,13 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
     }
     if !matches!(
         mode,
-        "bad-layout" | "partial-layout" | "expired" | "http" | "redirect-login"
+        Scenario::BadLayout
+            | Scenario::PartialLayout
+            | Scenario::Expired
+            | Scenario::HttpError
+            | Scenario::RedirectLogin
     ) {
-        if mode == "empty" {
+        if mode == Scenario::MissingForkDetails {
             frames.push(get(PR, &Value::Null));
             frames.push(get(
                 "/bucket/api/v3/repos/alice/project/pulls?state=all",
@@ -131,7 +175,7 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
         } else {
             frames.push(get(
                 PR,
-                &pr(&if mode == "head-changed" {
+                &pr(&if mode == Scenario::HeadChanged {
                     "b".repeat(40)
                 } else {
                     "a".repeat(40)
@@ -143,7 +187,7 @@ fn script(mode: &str) -> Vec<ScriptedResponse> {
 }
 
 fn run(
-    mode: &str,
+    mode: Scenario,
     view: bool,
 ) -> (
     std::process::Output,
@@ -153,7 +197,7 @@ fn run(
 }
 
 fn run_json(
-    mode: &str,
+    mode: Scenario,
     view: bool,
     format: &[&str],
 ) -> (
@@ -172,10 +216,10 @@ fn run_json(
     } else {
         command.args(["pr", "comment", "list", "1"]);
     }
-    if mode.starts_with("public") {
+    if mode.is_public() {
         command.env_remove("GB_USER").env_remove("GB_PASSWORD");
     }
-    if review_only(mode) {
+    if mode.review_only() {
         command.args(["--kind", "review"]);
     }
     command.args(format);
@@ -214,10 +258,10 @@ fn normalize_target(value: &mut Value) {
 
 #[test]
 fn view_and_list_share_review_collection_with_typed_ids_and_explicit_limits() {
-    let (list, requests) = run("all", false);
+    let (list, requests) = run(Scenario::All, false);
     assert_success(&list);
     let mut list: Value = serde_json::from_slice(&list.stdout).unwrap();
-    let (view, _) = run("all", true);
+    let (view, _) = run(Scenario::All, true);
     assert_success(&view);
     let mut view: Value = serde_json::from_slice(&view.stdout).unwrap();
     normalize_target(&mut list);
@@ -258,7 +302,7 @@ fn view_and_list_share_review_collection_with_typed_ids_and_explicit_limits() {
 
 #[test]
 fn explicit_review_filter_does_not_fetch_discussion_and_empty_fork_details_can_recover() {
-    let (output, requests) = run("review-only", false);
+    let (output, requests) = run(Scenario::ReviewOnly, false);
     assert_success(&output);
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(value["comments"].is_null());
@@ -269,12 +313,12 @@ fn explicit_review_filter_does_not_fetch_discussion_and_empty_fork_details_can_r
     assert!(!requests
         .iter()
         .any(|r| r.target.contains("/issues/1/comments")));
-    let (output, _) = run("empty", true);
+    let (output, _) = run(Scenario::MissingForkDetails, true);
     assert_success(&output);
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(value["head"].is_null());
     assert_eq!(value["review_comments"].as_array().unwrap().len(), 5);
-    let (output, requests) = run("review-only", true);
+    let (output, requests) = run(Scenario::ReviewOnly, true);
     assert_success(&output);
     let view: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(view.get("comment_details").is_none());
@@ -291,16 +335,16 @@ fn explicit_review_filter_does_not_fetch_discussion_and_empty_fork_details_can_r
 fn layout_auth_http_and_head_change_fail_without_partial_json_or_mutation() {
     for (mode, code, cause) in [
         (
-            "bad-layout",
+            Scenario::BadLayout,
             "review_comments_unavailable",
             Some("unsupported_markup"),
         ),
-        ("expired", "auth_error", None),
-        ("redirect-login", "auth_error", None),
-        ("http", "api_error", None),
-        ("public-http", "api_error", None),
+        (Scenario::Expired, "auth_error", None),
+        (Scenario::RedirectLogin, "auth_error", None),
+        (Scenario::HttpError, "api_error", None),
+        (Scenario::PublicHttp, "api_error", None),
         (
-            "head-changed",
+            Scenario::HeadChanged,
             "review_comments_unavailable",
             Some("head_changed"),
         ),
@@ -313,12 +357,12 @@ fn layout_auth_http_and_head_change_fail_without_partial_json_or_mutation() {
         if let Some(cause) = cause {
             assert_eq!(error["error"]["cause"], cause);
         }
-        if mode == "http" {
+        if mode == Scenario::HttpError {
             assert_eq!(error["error"]["status"], 500);
         }
         assert_eq!(
             requests.iter().filter(|r| r.method != "GET").count(),
-            if mode == "public-http" { 0 } else { 1 }
+            if mode == Scenario::PublicHttp { 0 } else { 1 }
         );
     }
 }
@@ -530,7 +574,7 @@ fn inline_kind_cannot_accidentally_select_a_mutation_or_be_used_without_comments
 
 #[test]
 fn public_reviews_need_no_password_and_do_not_start_a_cookie_session() {
-    let (output, requests) = run("public", false);
+    let (output, requests) = run(Scenario::PublicRead, false);
     assert_success(&output);
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["review_comments"].as_array().unwrap().len(), 5);
@@ -544,7 +588,7 @@ fn public_reviews_need_no_password_and_do_not_start_a_cookie_session() {
 
 #[test]
 fn view_review_augmentation_does_not_overwrite_existing_server_metadata() {
-    let (output, _) = run("collision", true);
+    let (output, _) = run(Scenario::Collision, true);
     assert_failure(&output);
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("without losing server data"));
@@ -553,7 +597,7 @@ fn view_review_augmentation_does_not_overwrite_existing_server_metadata() {
 #[test]
 fn unrecognized_review_group_preserves_only_the_verified_discussion() {
     for view in [false, true] {
-        let (output, _) = run("partial-layout", view);
+        let (output, _) = run(Scenario::PartialLayout, view);
         assert_success(&output);
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
         let field = if view { "comment_details" } else { "comments" };
@@ -570,7 +614,7 @@ fn unrecognized_review_group_preserves_only_the_verified_discussion() {
 #[test]
 fn view_and_list_preserve_whitespace_in_rendered_review_paths() {
     for view in [false, true] {
-        let (output, requests) = run("public-whitespace", view);
+        let (output, requests) = run(Scenario::PublicWhitespace, view);
         assert_success(&output);
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(
@@ -585,15 +629,22 @@ fn view_and_list_preserve_whitespace_in_rendered_review_paths() {
     }
 }
 
+fn request_sequence(requests: &[support::mock_http::CapturedRequest]) -> Vec<(&str, &str)> {
+    requests
+        .iter()
+        .map(|r| (r.method.as_str(), r.target.as_str()))
+        .collect()
+}
+
 #[test]
 fn coverage_counts_match_returned_arrays_before_field_selection() {
     for view in [false, true] {
         for (mode, discussion, review) in [
-            ("all", Some(1), Some(5)),
-            ("zero", Some(0), Some(0)),
-            ("review-failed", Some(0), None),
-            ("discussion-failed", None, Some(5)),
-            ("review-only", None, Some(5)),
+            (Scenario::All, Some(1), Some(5)),
+            (Scenario::NoComments, Some(0), Some(0)),
+            (Scenario::ReviewFailed, Some(0), None),
+            (Scenario::DiscussionFailed, None, Some(5)),
+            (Scenario::ReviewOnly, None, Some(5)),
         ] {
             let (out, requests) = run(mode, view);
             assert_success(&out);
@@ -611,30 +662,40 @@ fn coverage_counts_match_returned_arrays_before_field_selection() {
                 assert_eq!(
                     coverage[source].get("count"),
                     Some(&json!(expected)),
-                    "{mode} {source}"
+                    "{mode:?} {source}"
                 );
                 assert_eq!(data[field].as_array().map(Vec::len), expected);
-                if expected.is_none() && mode != "review-only" {
+                if expected.is_none() && !mode.review_only() {
                     assert_eq!(data.get(field), Some(&Value::Null));
                     assert_eq!(coverage[source]["status"], "unavailable");
                     assert!(coverage[source]["reason"].is_string());
                 }
             }
-            let (selected, projected_requests) =
-                run_json(mode, view, &["--json-fields", "comment_coverage"]);
-            assert_success(&selected);
-            let mut projection: Value = serde_json::from_slice(&selected.stdout).unwrap();
-            normalize_target(&mut projection);
-            assert_eq!(projection, json!({"comment_coverage":coverage}));
-            let sequence = |requests: Vec<support::mock_http::CapturedRequest>| {
-                requests
-                    .into_iter()
-                    .map(|r| (r.method, r.target))
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(sequence(requests), sequence(projected_requests));
+            let counts = json!({"comment_coverage": {
+                "discussion": {"count": discussion},
+                "review": {"count": review},
+            }});
+            for (fields, expected) in [
+                ("comment_coverage", json!({"comment_coverage": coverage})),
+                (
+                    "comment_coverage.discussion.count,comment_coverage.review.count",
+                    counts,
+                ),
+            ] {
+                let (selected, projected_requests) =
+                    run_json(mode, view, &["--json-fields", fields]);
+                assert_success(&selected);
+                let mut projection: Value = serde_json::from_slice(&selected.stdout).unwrap();
+                normalize_target(&mut projection);
+                assert_eq!(projection, expected, "{mode:?} {fields}");
+                assert_eq!(
+                    request_sequence(&requests),
+                    request_sequence(&projected_requests),
+                    "{mode:?} {fields}"
+                );
+            }
         }
-        let (failed, _) = run("both-failed", view);
+        let (failed, _) = run(Scenario::BothFailed, view);
         assert_eq!(failed.status.code(), Some(1));
         assert!(failed.stdout.is_empty());
     }
