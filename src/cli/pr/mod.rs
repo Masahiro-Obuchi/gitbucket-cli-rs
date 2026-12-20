@@ -44,15 +44,15 @@ pub enum PrCommand {
     },
     /// View a pull request
     #[command(
-        after_long_help = "With --comments, the default is --kind all. JSON adds comment_coverage."
+        after_long_help = "With --comments, the JSON field comments retains its API value. Use --kind to choose sources and --json-fields to choose output fields. Check comment_coverage for each source even on exit 0. Review includes only inline and whole-commit comments visible on the PR."
     )]
     View {
         /// PR number
         number: u64,
-        /// Show comments
+        /// Include discussion and visible reviews. JSON adds comment_details, review_comments and comment_coverage
         #[arg(long, short)]
         comments: bool,
-        /// Select discussion, review, or all comments (default all). Review uses Web HTML with sign-in only if needed
+        /// Fetch discussion (comment_details), review (review_comments via Web), or both (default all)
         #[arg(long = "kind", requires = "comments")]
         kind: Option<CommentSelection>,
         /// Open in browser
@@ -252,6 +252,7 @@ pub enum PrCommentCommand {
     Edit {
         #[command(flatten)]
         target: CheckedEditTarget,
+        /// Replacement comment body
         #[arg(long, short, conflicts_with = "body_file")]
         body: Option<String>,
         /// Read UTF-8 body from a file, or - for stdin
@@ -265,6 +266,7 @@ pub enum PrCommentCommand {
     Reply {
         #[command(flatten)]
         target: ReviewTargetArgs,
+        /// Reply body
         #[arg(long, short, conflicts_with = "body_file")]
         body: Option<String>,
         /// Read UTF-8 body from a file, or - for stdin
@@ -273,6 +275,7 @@ pub enum PrCommentCommand {
         /// Compose body in GB_EDITOR, VISUAL, EDITOR or the default editor (terminal only)
         #[arg(long, short = 'e', conflicts_with_all = ["body", "body_file"])]
         editor: bool,
+        /// Stable key for this reply, distinct from the handoff receipt file
         #[arg(long)]
         request_id: Option<String>,
         /// Save a private handoff receipt before posting (new file only)
@@ -281,12 +284,15 @@ pub enum PrCommentCommand {
     },
     /// Check a trusted receipt using GET only and an existing GB_WEB_COOKIE session
     Reconcile {
+        /// PR number recorded in the receipt
         number: u64,
+        /// Trusted handoff file created with --receipt-out
         #[arg(long, value_name = "FILE")]
         receipt: std::path::PathBuf,
         /// Original UTF-8 body file or - for stdin
         #[arg(long, value_name = "FILE|-")]
         body_file: std::path::PathBuf,
+        /// Output the reconciliation result as JSON
         #[arg(long)]
         json: bool,
     },
@@ -295,14 +301,14 @@ pub enum PrCommentCommand {
     /// List comments on a pull request
     #[command(
         mut_arg("json_fields", |arg| arg.help(
-            "Output only these JSON fields (comma-separated, e.g. comments,comment_coverage)"
+            "Select output fields only (e.g. comments,review_comments,comment_coverage). Use --kind to limit fetching"
         )),
-        after_long_help = "The default shows discussion and visible reviews. JSON reports coverage for both sources. For private reviews, use gb auth web-login or set GB_PASSWORD."
+        after_long_help = "JSON fields:\n  comments         Ordinary discussion only\n  review_comments  Inline and whole-commit comments visible on this PR\n  comment_coverage Per-source status and failure reason\n\nCheck coverage even on exit 0. For private reviews, use gb auth web-login or set GB_PASSWORD.\n\nExamples:\n  gb pr comment list 42 --kind all --json\n  gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage\n  gb pr comment list 42 --json-fields comment_coverage"
     )]
     List {
         /// PR number
         number: u64,
-        /// Select discussion, review, or all comments. Review uses Web HTML with sign-in only if needed
+        /// Fetch discussion (JSON: comments), review (JSON: review_comments via Web), or all (both sources)
         #[arg(long, default_value = "all")]
         kind: CommentSelection,
         #[command(flatten)]
@@ -352,9 +358,12 @@ pub enum EditCommentKind {
 
 #[derive(Args)]
 pub struct EditTargetArgs {
+    /// PR number containing the target comment
     pub number: u64,
+    /// Edit ordinary discussion or an inline record from the review list
     #[arg(long, value_enum)]
     pub kind: EditCommentKind,
+    /// Comment list ID from comments[].id (discussion) or review_comments[].identity.id (inline)
     #[arg(long)]
     pub id: u64,
     /// Expected full saved PR head SHA (inline only)
@@ -363,16 +372,19 @@ pub struct EditTargetArgs {
     /// Permit a Web change (required for inline only)
     #[arg(long, required_if_eq("kind", "inline"))]
     pub web: bool,
+    /// Output the verified operation result as JSON
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Args)]
 pub struct ReviewTargetArgs {
+    /// PR number containing the target comment
     pub number: u64,
     /// Storage kind; ordinary discussion IDs are never accepted here
     #[arg(long, required = true, value_parser = ["inline"])]
     pub kind: String,
+    /// Inline ID from review_comments[].identity.id in the comment list
     #[arg(long)]
     pub id: u64,
     /// Expected full saved PR head SHA
@@ -381,6 +393,7 @@ pub struct ReviewTargetArgs {
     /// Permit Cookie-authenticated Web changes to this CommitComment record
     #[arg(long, required = true)]
     pub web: bool,
+    /// Output the verified operation result as JSON
     #[arg(long)]
     pub json: bool,
 }
