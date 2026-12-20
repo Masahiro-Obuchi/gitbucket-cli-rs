@@ -277,24 +277,30 @@ pub(super) async fn reconcile(
     json: bool,
 ) -> Result<()> {
     use crate::config::review_receipt::Handoff;
-    let input = crate::cli::input::body(None, Some(body_file), false).await?;
-    let body = normalized_body(&crate::cli::input::comment(input).await?)?;
-    let handoff = Handoff::load(&receipt, &body)?;
-    let ctx = RepoContext::resolve(host, repo, profile)?;
-    let instance = ctx.client.web_url("");
-    handoff.check_target(&instance, &format!("{}/{}", ctx.owner, ctx.repo), number)?;
-    let saved = load_saved_pull_request(&ctx.client, &ctx.owner, &ctx.repo, number).await?;
-    handoff.check_comparison(&saved.snapshot)?;
-    let session = crate::api::web::GitBucketWebSession::existing(instance, &handoff.actor).await?;
-    let writer = Writer {
-        client: &ctx.client,
-        session: &session,
-        owner: &ctx.owner,
-        repo: &ctx.repo,
-        snapshot: &saved.snapshot,
-    };
-    let result = writer.reconcile(handoff, &body).await.map_err(|source| crate::error::GbError::Context {
-        context: "Reconciliation posted no comment and created no local reservation. Inspect the PR before submitting another comment".into(),
+    const RECOVERY: &str = "Reconciliation posted no comment and created no local reservation. Inspect the PR before submitting another comment";
+    let result = async {
+        let input = crate::cli::input::body(None, Some(body_file), false).await?;
+        let body = normalized_body(&crate::cli::input::comment(input).await?)?;
+        let handoff = Handoff::load(&receipt, &body)?;
+        let ctx = RepoContext::resolve(host, repo, profile)?;
+        let instance = ctx.client.web_url("");
+        handoff.check_target(&instance, &format!("{}/{}", ctx.owner, ctx.repo), number)?;
+        let saved = load_saved_pull_request(&ctx.client, &ctx.owner, &ctx.repo, number).await?;
+        handoff.check_comparison(&saved.snapshot)?;
+        let session =
+            crate::api::web::GitBucketWebSession::existing(instance, &handoff.actor).await?;
+        let writer = Writer {
+            client: &ctx.client,
+            session: &session,
+            owner: &ctx.owner,
+            repo: &ctx.repo,
+            snapshot: &saved.snapshot,
+        };
+        writer.reconcile(handoff, &body).await
+    }
+    .await
+    .map_err(|source| crate::error::GbError::Context {
+        context: RECOVERY.into(),
         source: Box::new(source),
     })?;
     if json {

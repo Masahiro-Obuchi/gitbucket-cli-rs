@@ -55,6 +55,10 @@ fn portable_receipt_checks_only_with_get() {
             edit(),
             get_pr(&"f".repeat(40), &head),
         ]);
+        frames.extend([
+            get_pr(&"f".repeat(40), &head),
+            html("GET", PR, "403 Forbidden", ""),
+        ]);
         if !reply {
             let third = fragment()
                 .replace("discussion_r1", "discussion_r3")
@@ -113,39 +117,76 @@ fn portable_receipt_checks_only_with_get() {
         let receiver = GbTestEnv::new();
         let body = receiver.path().join("body");
         fs::write(&body, "new body\r\n").unwrap();
-        let run = || {
+        let run = |repo: &str| {
             receiver
-                .repo_api_command(&host, "alice/project")
+                .repo_api_command(&host, repo)
                 .current_dir(receiver.path())
                 .env("GB_WEB_COOKIE", "session=receiver")
-                .args(["pr", "comment", "reconcile", "1", "--json", "--receipt"])
+                .args([
+                    "--json-errors",
+                    "pr",
+                    "comment",
+                    "reconcile",
+                    "1",
+                    "--json",
+                    "--receipt",
+                ])
                 .arg(&receipt)
                 .arg("--body-file")
                 .arg(&body)
                 .output()
                 .unwrap()
         };
-        let result = run();
+        let result = run("alice/project");
         assert_success(&result);
         assert_eq!(
             serde_json::from_slice::<Value>(&result.stdout).unwrap()["identity"]["id"],
             id
         );
-        for _ in 0..4 {
-            assert_failure(&run());
+        let failure = |repo: &str| {
+            let output = run(repo);
+            assert_failure(&output);
+            let record: Value = serde_json::from_slice(&output.stderr).unwrap();
+            let error = &record["error"];
+            let message = error["message"].as_str().unwrap();
+            assert_eq!(
+                message
+                    .matches("posted no comment and created no local reservation")
+                    .count(),
+                1,
+                "{error}"
+            );
+            assert!(!message.contains("intent is reserved"));
+            error.clone()
+        };
+        let target = failure("alice/other");
+        assert_eq!(target["code"], "review_write_unavailable");
+        assert_eq!(target["cause"], "invalid_write_target");
+        for reason in ["actor differs", "rejected or redirected"] {
+            let error = failure("alice/project");
+            assert_eq!(error["code"], "auth_error");
+            assert!(error["message"].as_str().unwrap().contains(reason));
         }
+        let check = |cause: &str, reason: &str| {
+            let error = failure("alice/project");
+            assert_eq!(error["cause"], cause, "{error}");
+            assert!(
+                error["message"].as_str().unwrap().contains(reason),
+                "{error}"
+            );
+        };
+        check("body_mismatch", "stored Markdown differs");
+        check("invalid_write_target", "saved PR comparison changed");
+        check(
+            "invalid_write_target",
+            "Saved comparison differs from receipt",
+        );
+        let denied = failure("alice/project");
+        assert_eq!(denied["code"], "api_error");
+        assert_eq!(denied["status"], 403);
         if !reply {
-            for reason in ["No matching visible comment", "Multiple matching comments"] {
-                let output = run();
-                assert_failure(&output);
-                let message = String::from_utf8_lossy(&output.stderr);
-                assert!(message.contains("posted no comment and created no local reservation"));
-                assert!(!message.contains("intent is reserved"));
-                assert!(
-                    String::from_utf8_lossy(&output.stderr).contains(reason),
-                    "{output:?}"
-                );
-            }
+            check("no_match", "No matching visible comment");
+            check("ambiguous_match", "Multiple matching comments");
         }
         assert_eq!(fs::read_dir(receiver.path()).unwrap().count(), 1);
         let requests = server.join().unwrap();
@@ -158,7 +199,7 @@ fn portable_receipt_checks_only_with_get() {
         }
         assert_eq!(fs::read_to_string(&receipt).unwrap(), bytes);
         fs::write(&body, "wrong").unwrap();
-        assert_failure(&run());
+        assert_eq!(failure("alice/project")["cause"], "invalid_write_target");
     }
 }
 

@@ -618,6 +618,12 @@ fn rejection_or_failed_verification_never_reports_success_and_retains_transport_
         if !matches!(mode, "head-before" | "base-before" | "rejected") {
             assert_eq!(error["error"]["outcome"], "unverified", "{mode}: {error}");
         }
+        if mode == "wrong-body" {
+            let message = error["error"]["message"].as_str().unwrap();
+            assert!(message.contains("intent is reserved in this configuration"));
+            assert!(!message.contains("Reconciliation posted no comment"));
+            assert_eq!(error["error"]["cause"], "body_mismatch");
+        }
         if mode == "rejected" {
             assert_eq!(error["error"]["operations"][0]["status"], "failed");
         }
