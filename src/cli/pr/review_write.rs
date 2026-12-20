@@ -110,18 +110,21 @@ pub(super) async fn run(
         ));
     }
     let saved = load_saved_pull_request(&ctx.client, &ctx.owner, &ctx.repo, request.number).await?;
-    if let Some(expected) = request.base_commit {
-        if CommitId::parse(&expected)? != saved.snapshot.base {
-            return Err(invalid(
-                "--base-commit does not match the saved PR base. No Web write was attempted.",
-            ));
-        }
-    }
-    if let Some(expected) = request.commit {
-        if CommitId::parse(&expected)? != saved.snapshot.head {
-            return Err(invalid(
-                "--commit does not match the saved PR head. No Web write was attempted.",
-            ));
+    for (expected, saved_id, option, side) in [
+        (
+            request.base_commit,
+            &saved.snapshot.base,
+            "--base-commit",
+            "base",
+        ),
+        (request.commit, &saved.snapshot.head, "--commit", "head"),
+    ] {
+        if let Some(expected) = expected {
+            if CommitId::parse(&expected)? != *saved_id {
+                return Err(invalid(format!(
+                    "{option} does not match the saved PR {side}. No Web write was attempted."
+                )));
+            }
         }
     }
 

@@ -441,10 +441,12 @@ pub async fn run(
             checkout::checkout(cli_hostname, cli_repo, cli_profile, number).await
         }
         PrCommand::Fetch { number, json } => {
-            worktree::fetch(cli_hostname, cli_repo, cli_profile, number, json).await
+            let ctx = super::common::RepoContext::resolve(cli_hostname, cli_repo, cli_profile)?;
+            worktree::fetch(&ctx, number, json).await
         }
         PrCommand::Diff { number, no_pager } => {
-            worktree::diff(cli_hostname, cli_repo, cli_profile, number, no_pager).await
+            let ctx = super::common::RepoContext::resolve(cli_hostname, cli_repo, cli_profile)?;
+            worktree::diff(&ctx, number, no_pager).await
         }
         PrCommand::Comment(args) => match args.command {
             Some(PrCommentCommand::Edit {
