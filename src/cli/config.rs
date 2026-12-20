@@ -119,11 +119,15 @@ pub enum ConfigUnsetKey {
     DefaultRepo,
     /// Remove credentials only from the selected scope
     Host {
+        /// Saved host or base URL whose credentials to remove
         #[arg(long = "host", value_name = "HOST_OR_URL")]
         host: String,
     },
     /// Delete a saved profile, clearing default-profile if it points here
-    Profile { name: String },
+    Profile {
+        /// Saved profile name to remove
+        name: String,
+    },
     /// Clear the stored default host
     DefaultHost,
     /// Clear the stored default profile

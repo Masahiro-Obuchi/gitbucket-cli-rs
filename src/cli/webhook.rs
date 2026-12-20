@@ -21,7 +21,10 @@ enum Command {
     /// List webhook destinations by host
     List,
     /// Show a repository webhook
-    View { id: i32 },
+    View {
+        /// Webhook ID from gb webhook list
+        id: i32,
+    },
     /// Create a webhook (defaults to push and JSON)
     Create {
         /// Read the destination URL from a file or - for stdin
@@ -32,6 +35,7 @@ enum Command {
     },
     /// Replace settings. Supply the secret again or explicitly clear it
     Edit {
+        /// Webhook ID from gb webhook list
         id: i32,
         #[command(flatten)]
         settings: Settings,
@@ -47,6 +51,7 @@ enum Command {
         /// Read the signing secret from a file or - (defaults to empty)
         #[arg(long)]
         secret_file: Option<String>,
+        /// Encoding for the test payload
         #[arg(long,value_parser=["json","form"],default_value="json")]
         content_type: String,
         /// Permit GitBucket Web authentication
@@ -58,6 +63,7 @@ enum Command {
     },
     /// Delete a repository webhook
     Delete {
+        /// Webhook ID from gb webhook list
         id: i32,
         /// Skip interactive confirmation
         #[arg(long)]
@@ -69,6 +75,7 @@ struct Settings {
     /// Replace the event set, repeat or separate with commas
     #[arg(long, value_delimiter = ',')]
     event: Vec<String>,
+    /// Encoding for webhook payloads
     #[arg(long,value_parser=["json","form"])]
     content_type: Option<String>,
     /// Read a replacement signing secret from a file or - for stdin
