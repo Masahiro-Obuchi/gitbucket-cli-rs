@@ -45,6 +45,12 @@ impl GbTestEnv {
         command
     }
 
+    pub fn help(&self, args: &[&str], flag: &str) -> String {
+        let output = self.command().args(args).arg(flag).output().unwrap();
+        assert_success(&output);
+        String::from_utf8(output.stdout).unwrap()
+    }
+
     pub fn api_command(&self, host: impl AsRef<str>) -> Command {
         let mut command = self.command();
         command

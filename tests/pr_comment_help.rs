@@ -1,59 +1,51 @@
 mod support;
-use support::gb_cmd::{assert_success, GbTestEnv};
+use support::gb_cmd::GbTestEnv;
 
-#[test]
-fn comment_list_help_uses_comment_json_fields() {
+fn check_comment_help(args: &[&str], expected: &[&str], excluded: &[&str]) {
     let env = GbTestEnv::new();
-
-    for help in ["-h", "--help"] {
-        let output = env
-            .command()
-            .args(["pr", "comment", "list", help])
-            .output()
-            .unwrap();
-        assert_success(&output);
-
-        let text = String::from_utf8_lossy(&output.stdout);
-        assert!(text.contains("--json-fields"), "{text}");
-        assert!(
-            text.contains("comments,review_comments,comment_coverage"),
-            "{text}"
-        );
-        assert!(!text.contains("title,user.login"), "{text}");
+    for flag in ["-h", "--help"] {
+        let text = env.help(args, flag);
+        for &term in
+            expected
+                .iter()
+                .chain(&["--json-fields", "review_comments", "comment_coverage"])
+        {
+            assert!(text.contains(term), "missing {term} in {text}");
+        }
+        for &term in excluded.iter().chain(&["discussion (default)"]) {
+            assert!(!text.contains(term), "unexpected {term} in {text}");
+        }
+        if flag == "--help" {
+            for term in ["count of 0", "null count", "unavailable or not requested"] {
+                assert!(text.contains(term), "missing {term} in {text}");
+            }
+        }
     }
 }
 
 #[test]
-fn both_help_forms_distinguish_sources_and_output_fields() {
-    let env = GbTestEnv::new();
-    for flag in ["-h", "--help"] {
-        for (args, discussion, default, selection) in [
-            (
-                vec!["pr", "view"],
-                "discussion (comment_details)",
-                "default all",
-                "omits unrequested comment arrays",
-            ),
-            (
-                vec!["pr", "comment", "list"],
-                "discussion (JSON: comments)",
-                "[default: all]",
-                "Use --kind to limit fetching",
-            ),
-        ] {
-            let output = env.command().args(args).arg(flag).output().unwrap();
-            assert_success(&output);
-            let text = String::from_utf8_lossy(&output.stdout);
-            assert!(!text.contains("discussion (default)"), "{text}");
-            for term in [
-                discussion,
-                "review_comments",
-                "comment_coverage",
-                default,
-                selection,
-            ] {
-                assert!(text.contains(term), "{text}");
-            }
-        }
-    }
+fn view_help_distinguishes_requested_comment_arrays() {
+    check_comment_help(
+        &["pr", "view"],
+        &[
+            "discussion (comment_details)",
+            "default all",
+            "omits unrequested comment arrays",
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn comment_list_help_uses_comment_json_fields() {
+    check_comment_help(
+        &["pr", "comment", "list"],
+        &[
+            "discussion (JSON: comments)",
+            "[default: all]",
+            "Use --kind to limit fetching",
+            "comments,review_comments,comment_coverage",
+        ],
+        &["title,user.login"],
+    );
 }
