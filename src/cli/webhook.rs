@@ -6,7 +6,7 @@ use crate::{
     output,
 };
 use clap::{Args, Subcommand};
-use std::io::{IsTerminal, Read};
+use std::io::Read;
 
 #[derive(Args)]
 pub struct WebhookArgs {
@@ -80,7 +80,25 @@ fn invalid(msg: &str) -> GbError {
     GbError::Other(msg.into())
 }
 
-fn input(path: &str) -> Result<String> {
+async fn input(path: String) -> Result<String> {
+    crate::cancel::input(move || read_input(&path)).await
+}
+
+async fn url_input(path: String, secret: Option<&str>) -> Result<String> {
+    if path == "-" && secret == Some("-") {
+        return Err(invalid("Only one webhook input can use stdin"));
+    }
+    input(path).await
+}
+
+async fn secret_input(path: Option<String>) -> Result<Option<String>> {
+    match path {
+        Some(path) => input(path).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+fn read_input(path: &str) -> Result<String> {
     let failure = || invalid("Expected a single non-empty line of webhook input");
     let reader: Box<dyn Read> = if path == "-" {
         Box::new(std::io::stdin())
@@ -111,14 +129,14 @@ impl Settings {
         }
         Ok(())
     }
-    fn apply(self, hook: &mut HookSettings) -> Result<Option<String>> {
+    async fn apply(self, hook: &mut HookSettings) -> Result<Option<String>> {
         if !self.event.is_empty() {
             hook.events = self.event.into_iter().collect();
         }
         if let Some(format) = self.content_type {
             hook.config.content_type = format;
         }
-        self.secret_file.as_deref().map(input).transpose()
+        secret_input(self.secret_file).await
     }
 }
 
@@ -141,19 +159,12 @@ pub async fn run(
             web: true,
             yes: true,
         } => {
-            if url_file == "-" && secret_file.as_deref() == Some("-") {
-                return Err(invalid("Only one webhook input can use stdin"));
-            }
             let config = Config {
-                url: input(&url_file)?,
+                url: url_input(url_file, secret_file.as_deref()).await?,
                 content_type,
             };
             let host = config.host()?;
-            let secret = secret_file
-                .as_deref()
-                .map(input)
-                .transpose()?
-                .unwrap_or_default();
+            let secret = secret_input(secret_file).await?.unwrap_or_default();
             let session =
                 super::common::create_web_session(&ctx.client, &ctx.hostname, profile).await?;
             let status = session
@@ -187,17 +198,14 @@ pub async fn run(
         Command::View { id } => hooks.view(id).await?,
         Command::Create { url_file, settings } => {
             settings.validate()?;
-            if url_file == "-" && settings.secret_file.as_deref() == Some("-") {
-                return Err(invalid("Only one webhook input can use stdin"));
-            }
             let mut hook = HookSettings {
                 events: ["push".into()].into(),
                 config: Config {
-                    url: input(&url_file)?,
+                    url: url_input(url_file, settings.secret_file.as_deref()).await?,
                     content_type: "json".into(),
                 },
             };
-            let secret = settings.apply(&mut hook)?;
+            let secret = settings.apply(&mut hook).await?;
             hooks.save(hook, secret, None).await?
         }
         Command::Edit {
@@ -208,7 +216,7 @@ pub async fn run(
             settings.validate()?;
             let original = hooks.view(id).await?;
             let mut desired = original.settings.clone();
-            let secret = settings.apply(&mut desired)?;
+            let secret = settings.apply(&mut desired).await?;
             if secret.is_none() && !clear_secret {
                 if desired != original.settings {
                     return Err(invalid("GitBucket replaces the signing secret. Use --secret-file or --clear-secret."));
@@ -224,22 +232,14 @@ pub async fn run(
         Command::Delete { id, yes } => {
             let hook = hooks.view(id).await?;
             if !yes {
-                if !std::io::stdin().is_terminal()
-                    || !std::io::stderr().is_terminal()
-                    || output::suppress_stderr()
-                {
-                    return Err(invalid(
-                        "Webhook deletion requires --yes in non-interactive mode",
-                    ));
-                }
-                if !dialoguer::Confirm::new()
-                    .with_prompt(format!(
-                        "Delete webhook {id} on {}/{}?",
-                        ctx.owner, ctx.repo
-                    ))
-                    .default(false)
-                    .interact()
-                    .map_err(|_| invalid("Confirmation failed"))?
+                let prompt = format!("Delete webhook {id} on {}/{}?", ctx.owner, ctx.repo);
+                if !crate::cancel::prompt(move || {
+                    dialoguer::Confirm::new()
+                        .with_prompt(prompt)
+                        .default(false)
+                        .interact()
+                })
+                .await?
                 {
                     return Err(invalid("Deletion cancelled"));
                 }

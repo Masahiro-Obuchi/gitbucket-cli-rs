@@ -83,8 +83,20 @@ async fn webhook_read_and_write_permissions_on_public_repository() {
         .error_for_status()
         .unwrap();
     let payload = json!({"name":"web","config":{"url":"http://proxy:8090/accept","content_type":"json"},"events":["push"]});
-    let list = user(Method::GET).send().await.unwrap();
+    let read_hooks = || async {
+        user(Method::GET)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Vec<Value>>()
+            .await
+            .unwrap()
+    };
+    let list = read_hooks().await;
     let before = user(Method::POST).json(&payload).send().await.unwrap();
+    let rejected = read_hooks().await;
     let permission = admin(
         Method::PUT,
         &format!("{repo}/collaborators/{}", required_env("GB_E2E_USER")),
@@ -94,6 +106,7 @@ async fn webhook_read_and_write_permissions_on_public_repository() {
     .await
     .unwrap();
     let after = user(Method::POST).json(&payload).send().await.unwrap();
+    let saved = read_hooks().await;
     // The 4.44 fixture deletes repositories via the owner's Web session.
     let temp = tempdir().unwrap();
     login(temp.path());
@@ -105,7 +118,13 @@ async fn webhook_read_and_write_permissions_on_public_repository() {
         .env("GB_PASSWORD", "root")
         .args(["repo", "delete", &format!("root/{name}"), "--yes"]);
     run_and_assert_success(&mut delete);
-    assert!(list.status().is_success(), "list {}", list.status());
+    assert!(list.is_empty());
+    assert_eq!(rejected, list);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["events"], payload["events"]);
+    for key in ["url", "content_type"] {
+        assert_eq!(saved[0]["config"][key], payload["config"][key]);
+    }
     assert!(
         before.status().is_client_error(),
         "reader write {}",

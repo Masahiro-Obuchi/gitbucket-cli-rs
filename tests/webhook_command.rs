@@ -229,3 +229,61 @@ fn test_sends_once_and_discards_receiver_details() {
         assert!(form.contains("ctype=json") && form.contains("token="));
     }
 }
+
+fn json_failure(args: &[&str], script: Vec<ScriptedResponse>) -> Value {
+    let env = GbTestEnv::new();
+    let (port, server) = spawn_scripted_server(script);
+    let out = env
+        .repo_api_command(format!("127.0.0.1:{port}/bucket"), "a/b")
+        .args(["--json-errors", "webhook"])
+        .args(args)
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("sensitive"));
+    serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].clone()
+}
+
+#[test]
+fn webhook_delete_requires_input_in_json_error_mode() {
+    assert_eq!(
+        json_failure(&["delete", "7"], view("push"))["code"],
+        "input_required"
+    );
+}
+
+#[test]
+fn webhook_errors_preserve_status_and_write_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = dir.path().join("url");
+    std::fs::write(&url, URL).unwrap();
+    let create = ["create", "--url-file", url.to_str().unwrap()];
+    for (args, method, status, code, uncertain) in [
+        (&["list"][..], "GET", "401 Unauthorized", 401, false),
+        (&create, "POST", "403 Forbidden", 403, false),
+        (&create, "POST", "500 Internal Server Error", 500, true),
+        (&create, "POST", "200 OK", 200, true),
+    ] {
+        let err = json_failure(
+            args,
+            vec![response(method, "", status, json!({"message":"sensitive"}))],
+        );
+        assert_eq!(err["status"], code);
+        assert_eq!(err.get("outcome").is_some(), uncertain);
+        if code == 200 {
+            assert_eq!(err["cause"], "invalid_json");
+        } else {
+            assert_eq!(err["code"], "api_error");
+        }
+    }
+    let err = json_failure(
+        &create,
+        vec![
+            response("POST", "", "200 OK", hook("push")),
+            response("GET", "", "403 Forbidden", json!("sensitive")),
+        ],
+    );
+    assert_eq!(err["status"], 403);
+    assert_eq!(err["outcome"], "unverified");
+}

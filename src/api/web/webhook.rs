@@ -1,4 +1,5 @@
 use super::{transport, GitBucketWebSession, Policy};
+use crate::api::webhook::safe_error;
 use crate::{
     error::{GbError, Result},
     models::webhook::Config,
@@ -50,14 +51,20 @@ impl GitBucketWebSession {
             ]);
         let (response, context) = transport::send(request, true, &self.secrets)
             .await
-            .map_err(|_| unknown())?;
+            .map_err(safe_error)?;
         if !response.status().is_success() {
-            return Err(unknown());
+            return Err(safe_error(transport::status_error(
+                &context,
+                &[],
+                &self.secrets,
+            )));
         }
         let bytes = transport::read(response, &context, &self.secrets)
             .await
-            .map_err(|_| unknown())?;
-        let result: TestResult = serde_json::from_slice(&bytes).map_err(|_| unknown())?;
+            .map_err(safe_error)?;
+        let result: TestResult = serde_json::from_slice(&bytes).map_err(|err| {
+            safe_error(context.error(GbError::Json(err), "decode", &self.secrets))
+        })?;
         if result.url != config.url || !(200..600).contains(&result.response.status) {
             return Err(unknown());
         }

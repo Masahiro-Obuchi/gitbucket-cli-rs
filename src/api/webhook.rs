@@ -11,6 +11,31 @@ pub struct Hooks<'a> {
     pub path: String,
 }
 
+// Receiver URLs and signing secrets may appear even in decode errors.
+pub(super) fn safe_error(mut error: GbError) -> GbError {
+    let cause = error.cause_code().unwrap_or("request_failed");
+    match &mut error {
+        GbError::Request { detail, status, .. } => {
+            *detail = match status {
+                Some(code) => format!("Webhook request failed (HTTP {code}, {cause})"),
+                None => format!("Webhook request failed ({cause})"),
+            };
+        }
+        GbError::Api { message, .. } => *message = "Webhook request rejected".into(),
+        _ => {}
+    }
+    error
+}
+
+fn verification_failed(error: GbError) -> GbError {
+    GbError::Unverified {
+        source: Box::new(GbError::Context {
+            context: "Webhook write unverified. Inspect repository settings before retrying".into(),
+            source: Box::new(error),
+        }),
+    }
+}
+
 fn failed() -> GbError {
     GbError::Other("Webhook read failed or incomplete. Check repository and permissions.".into())
 }
@@ -28,7 +53,7 @@ impl Hooks<'_> {
             .client
             .get_with_headers::<Vec<Hook>>(&self.path)
             .await
-            .map_err(|_| failed())?;
+            .map_err(safe_error)?;
         let mut ids = HashSet::new();
         if headers.contains_key("link")
             || headers.contains_key("x-next-page")
@@ -52,7 +77,7 @@ impl Hooks<'_> {
             .client
             .get(&format!("{}/{id}", self.path))
             .await
-            .map_err(|_| failed())?;
+            .map_err(safe_error)?;
         if listed != detail {
             return Err(failed());
         }
@@ -77,11 +102,11 @@ impl Hooks<'_> {
         } else {
             self.client.post(&self.path, &body).await
         }
-        .map_err(|_| uncertain())?;
+        .map_err(safe_error)?;
         if stored.id <= 0
             || id.is_some_and(|id| id != stored.id)
             || stored.settings != desired
-            || self.view(stored.id).await.map_err(|_| uncertain())? != stored
+            || self.view(stored.id).await.map_err(verification_failed)? != stored
         {
             return Err(uncertain());
         }
@@ -92,11 +117,11 @@ impl Hooks<'_> {
         self.client
             .delete(&format!("{}/{id}", self.path))
             .await
-            .map_err(|_| uncertain())?;
+            .map_err(safe_error)?;
         if self
             .list()
             .await
-            .map_err(|_| uncertain())?
+            .map_err(verification_failed)?
             .iter()
             .any(|h| h.id == id)
         {
