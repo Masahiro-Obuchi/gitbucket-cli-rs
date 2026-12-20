@@ -55,11 +55,18 @@ gb -H "$host" -R "$repo" --profile "$profile" --json-errors pr create \
 
 ```sh
 gb -H "$host" -R "$repo" --profile "$profile" --json-errors pr comment list 42 \
-  --json --no-pager
+  --kind all --json --no-pager
 gb -H "$host" -R "$repo" --profile "$profile" --json-errors pr diff 42 --no-pager
 ```
 
-The comment list object has `comments` for ordinary discussion, `review_comments` for the visible Web conversation, and `comment_coverage` describing what was requested and read. In `pr view --comments --json`, fetched discussion appears in `comment_details`. The original API `comments` field retains its own value. A successful visible-conversation read can leave historical completeness, original positions, and original Markdown unknown. Explain these limits when they affect the requested review. An empty array represents zero results. If coverage is `unavailable`, report the missing source and its reason.
+| JSON source | `pr comment list` | `pr view --comments` | Successful coverage |
+| --- | --- | --- | --- |
+| Ordinary discussion | `comments` | `comment_details` | `discussion.status = complete` |
+| Visible inline and whole-commit comments | `review_comments` | `review_comments` | `review.status = complete_for_scope` |
+
+Use `gb pr comment list 42 --json-fields comment_coverage` for counts without bodies. Read `discussion.count` and `review.count` inside that object. For example, report “1 discussion comment and 5 visible reviews” even when both arrays contain ID 1. If discussion is empty and review is `unavailable`, report “0 discussion comments, reviews unknown” with the failure reason. For `not_requested`, say the source was skipped. On older versions count only successfully read arrays. Fetch full JSON if a needed array was omitted. The API field `comments` in PR view can contain a different number. Visible reviews can lack original Markdown, positions or historical records.
+
+For a verified discussion target use `gb pr comment edit 42 --kind discussion --id 123 --body-file update.md --json` with the ordinary record's `id`. Check the PR, authenticated author and saved text. A review's `identity.id` belongs to a separate ID space.
 
 Use `--json-fields` to select what the CLI prints. Nested paths keep their object structure, and missing fields are omitted. When selecting comment arrays, include `comment_coverage`. Use `--kind discussion` to fetch only discussion.
 
@@ -74,17 +81,17 @@ gb -H "$host" -R "$repo" --profile "$profile" --json-errors pr comment list 42 \
 
 ## Post an inline review comment
 
-Use this only when the user wants an inline comment at an identifiable position. Read the saved `base.sha` and `head.sha`, inspect the saved diff, and select the path and old or new **file** line. Check the saved pair again before writing. If it changed, inspect the new comparison and confirm the intended position before submitting. For renames use the destination path. For deleted files use the original path and old side. If the saved comparison or position is unavailable, report that blocker.
+Use this only when the user wants an inline comment at an identifiable position. Use `gb pr fetch 42 --json` in the local clone to fetch history without checkout. Inspect the saved diff and select the path and old or new **file** line. Check the saved pair again before writing. If it changed, inspect the new comparison and confirm the intended position before submitting. For renames use the destination path. For deleted files use the original path and old side. If the saved comparison or position is unavailable, report that blocker.
 
-Set `reviewed_head` to the full head SHA you reviewed and choose a distinct `request_id` for this submission. After authorization, use the verified Web credentials.
+Set `reviewed_base` and `reviewed_head` from `base_commit_id` and `head_commit_id` in that same fetch result and choose a distinct `request_id` for this submission. After authorization, use the verified Web credentials.
 
 ```sh
 gb -H "$host" -R "$repo" --profile "$profile" --json-errors pr comment 42 \
-  --file src/report.rs --line 18 --side new --commit "$reviewed_head" \
-  --body-file review.md --request-id "$request_id" --web --json
+  --file src/report.rs --line 18 --side new --base-commit "${reviewed_base:?}" --commit "${reviewed_head:?}" \
+  --body-file review.md --request-id "$request_id" --receipt-out review-42.json --web --json
 ```
 
-Use `--commit` to pin the reviewed head in the client's checks. A GitBucket server without atomic change guards can still race with a push. The result includes the comment's qualified identity and verification status.
+Choose a new private receipt filename before posting. Both saved commits are checked before submission. A GitBucket server without atomic change guards can still race with a push. The result includes the comment's qualified identity and verification status.
 
 To edit or reply, use the ID from a current, visible inline record with `--kind inline`. An edit changes that record in every view where it appears. A reply adds a comment to the current position group without a stored parent ID. Ask before converting a requested inline comment into a general discussion comment.
 
@@ -92,8 +99,14 @@ To edit or reply, use the ID from a current, visible inline record with `--kind 
 
 - **Issue or PR edit.** Read the same target again and compare the specific requested fields. For a partial result, identify each confirmed, failed, or unverified step before considering another mutation.
 - **Ordinary comment.** Capture the existing comment IDs before posting when you need to reconcile an uncertain result. For readback, use `issue view NUMBER --comments --json --no-pager` (`comment_details`) or `pr comment list NUMBER --kind discussion --json --no-pager` (`comments`). Look for a new ID with the verified author and submitted body. An older match, ambiguous readback, or incomplete list leaves the outcome unresolved. Use `--edit-last` only when the intended target is the authenticated actor's latest ordinary comment.
-- **Inline create or reply.** Inspect the visible review conversation on the same PR. Re-run for reconciliation only if the original receipt remains available under `review-writes/` in the same effective config directory. Keep the same instance, repository, PR, verified Web actor, request ID, comparison, position, body, and reply target. A different actor, config directory, or missing receipt can make the command submit again. If the comparison changed or the outcome remains unverified, stop and report it.
+- **Inline create or reply.** Use `gb pr comment reconcile 42 --receipt review-42.json --body-file review.md --json` for GET-only verification. Use the original target, trusted handoff receipt and original UTF-8 body. The receiving agent needs authorized REST access and an existing session for the same Web actor via `GB_WEB_COOKIE`. Never put credentials in the handoff. Without these inputs, inspect the conversation read-only and report uncertainty. Repeating create or reply can post again.
 - **PR creation.** Use `pr list --state open --json --no-pager` on the same repository and compare the canonical head repository and both originally resolved branch refs. A failed or incomplete list cannot rule out a matching PR.
+
+## PR labels and webhooks
+
+Read current PR labels with `gb pr view 42 --json`. For an authorized change use `gb pr edit 42 --add-label reviewed --remove-label reviewing`. Check the resulting labels before retrying any failed step.
+
+Use `gb webhook list --json` and `gb webhook view ID --json` to inspect sanitized settings. Creating or editing a hook changes configuration. A separate `gb webhook test --url-file destination.txt --web --yes` sends repository and commit data to the supplied URL. Verify the destination and obtain authorization covering that transmission. It cannot confirm a prior delivery.
 
 ## Read through the raw API
 
