@@ -46,11 +46,14 @@ Each removal has its own progress entry. All additions share one POST and one `l
 ```sh
 gb pr comment 42 --body 'Please clarify the inputs.'
 gb pr comment 42 --edit-last --editor
-gb pr comment list 42 --json
+gb pr comment list 42 --kind all --json
 gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage
+gb pr comment list 42 --json-fields comment_coverage
 gb pr comment edit 42 --kind discussion --id 123 --body-file update.md --json
 gb pr view 42 --comments --kind review
 ```
+
+In list JSON, read both `comments` (discussion only) and `review_comments` (visible reviews). In view JSON, discussion appears in `comment_details`. Check `comment_coverage.discussion.count` and `comment_coverage.review.count` even on exit 0. A null count means the source was unavailable or excluded. Use its `status` and `reason` to tell which.
 
 To edit a specific discussion comment, use its ID from the discussion list. The CLI checks that the comment belongs to this PR and to the authenticated API user, then verifies the saved body. Omit `--web` and commit options. An inline comment with the same ID is a separate record.
 

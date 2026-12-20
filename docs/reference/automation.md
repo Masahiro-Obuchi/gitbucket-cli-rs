@@ -69,10 +69,12 @@ The projection may contain defaults used by existing command logic; these do not
 ```sh
 gb pr view 42 --json-fields number,title,state,head.sha
 gb issue list --state open --json-fields number,title,user.login
-gb pr comment list 42 --json-fields comments,comment_coverage
+gb pr comment list 42 --kind all --json
+gb pr comment list 42 --kind discussion --json-fields comments,comment_coverage
+gb pr comment list 42 --json-fields comment_coverage
 ```
 
-Field selection only changes the rendered output. PR lists still hydrate canonical details, and view commands need `--comments` to add comment data. When selecting PR comments, include `comment_coverage` to identify unavailable sources.
+Field selection only changes the rendered output. PR lists still hydrate canonical details, and view commands need `--comments` to add comment data. Use `--kind` to limit which sources are read. Selecting only `comment_coverage` still reads both by default. Each source has a `count` of returned records, including zero, or null if unavailable or excluded.
 
 ### Selected sources and explicit transformations
 
