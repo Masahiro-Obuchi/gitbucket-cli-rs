@@ -400,22 +400,21 @@ pub struct ReviewTargetArgs {
     pub json: bool,
 }
 
-// Only construct this after checking the operation's kind and Web permission.
-struct InlineTarget {
-    number: u64,
-    id: u64,
-    commit: Option<String>,
-    json: bool,
-}
+impl TryFrom<ReviewTargetArgs> for review_write::InlineTarget {
+    type Error = crate::error::GbError;
 
-impl From<ReviewTargetArgs> for InlineTarget {
-    fn from(target: ReviewTargetArgs) -> Self {
-        Self {
-            number: target.number,
-            id: target.id,
-            commit: target.commit,
-            json: target.json,
+    fn try_from(target: ReviewTargetArgs) -> Result<Self, Self::Error> {
+        if target.kind != "inline" || !target.web {
+            return Err(crate::domain::review_write::invalid(
+                "Inline operations require --kind inline and --web.",
+            ));
         }
+        Ok(Self::new(
+            target.number,
+            target.id,
+            target.commit,
+            target.json,
+        ))
     }
 }
 
@@ -564,12 +563,12 @@ pub async fn run(
                     .await
                 }
                 EditCommentKind::Inline => {
-                    let target = InlineTarget {
-                        number: target.number,
-                        id: target.id,
-                        commit: target.commit,
-                        json: target.json,
-                    };
+                    let target = review_write::InlineTarget::new(
+                        target.number,
+                        target.id,
+                        target.commit,
+                        target.json,
+                    );
                     review_write::run(
                         cli_hostname,
                         cli_repo,
@@ -616,7 +615,7 @@ pub async fn run(
                     cli_repo,
                     cli_profile,
                     review_write::Request::identified(
-                        target.into(),
+                        target.try_into()?,
                         review_write::Action::Reply,
                         body,
                         body_file,
@@ -633,7 +632,7 @@ pub async fn run(
                     cli_repo,
                     cli_profile,
                     review_write::Request::identified(
-                        target.into(),
+                        target.try_into()?,
                         review_write::Action::Delete,
                         None,
                         None,
@@ -688,5 +687,29 @@ pub async fn run(
                 .await
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{review_write::InlineTarget, ReviewTargetArgs};
+
+    #[test]
+    fn inline_conversion_checks_kind_and_web_even_without_clap() {
+        for (kind, web, valid) in [
+            ("inline", true, true),
+            ("inline", false, false),
+            ("discussion", true, false),
+        ] {
+            let target = ReviewTargetArgs {
+                number: 1,
+                kind: kind.into(),
+                id: 2,
+                commit: None,
+                web,
+                json: false,
+            };
+            assert_eq!(InlineTarget::try_from(target).is_ok(), valid);
+        }
     }
 }

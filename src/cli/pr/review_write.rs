@@ -1,5 +1,5 @@
 //! CLI input/authentication and Git adapter composition for review mutations.
-use super::{InlineTarget, PrCommentArgs};
+use super::PrCommentArgs;
 use crate::application::{pull_request::load_saved_pull_request, review_write::Writer};
 use crate::cli::common::{create_web_session, RepoContext};
 use crate::domain::{pull_request::CommitId, review_write::*};
@@ -13,6 +13,25 @@ pub(super) enum Action {
     Edit,
     Reply,
     Delete,
+}
+
+pub(super) struct InlineTarget {
+    number: u64,
+    id: u64,
+    commit: Option<String>,
+    json: bool,
+}
+
+impl InlineTarget {
+    // Called after the CLI has checked --kind inline and --web.
+    pub(super) fn new(number: u64, id: u64, commit: Option<String>, json: bool) -> Self {
+        Self {
+            number,
+            id,
+            commit,
+            json,
+        }
+    }
 }
 
 pub(super) struct Request {
