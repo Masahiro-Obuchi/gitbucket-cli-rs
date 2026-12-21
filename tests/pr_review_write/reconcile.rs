@@ -17,12 +17,18 @@ fn portable_receipt_checks_only_with_get() {
         let id = if reply { 2 } else { 1 };
         let mut after = page(true, "alice");
         let mut raw = EDIT.to_owned();
+        let mut split = String::new();
         if reply {
             let second = fragment()
                 .replace("discussion_r1", "discussion_r2")
                 .replace("commit-comment-1", "commit-comment-2")
                 .replace("commit-commentContent-1", "commit-commentContent-2");
             after = after.replace(&fragment(), &format!("{}{second}", fragment()));
+            let parent_panel = review_panel(1, &fragment());
+            split = page(true, "alice").replace(
+                &parent_panel,
+                &format!("{parent_panel}{}", review_panel(2, &second)),
+            );
             raw = EDIT.replace("/1?", "/2?");
             let n = frames.len();
             frames[n - 7].body = page(true, "alice");
@@ -59,7 +65,14 @@ fn portable_receipt_checks_only_with_get() {
             get_pr(&"f".repeat(40), &head),
             html("GET", PR, "403 Forbidden", ""),
         ]);
-        if !reply {
+        if reply {
+            frames.extend([
+                pr(),
+                user("alice"),
+                html("GET", WEB, "200 OK", &split),
+                edit(),
+            ]);
+        } else {
             let third = fragment()
                 .replace("discussion_r1", "discussion_r3")
                 .replace("commit-comment-1", "commit-comment-3")
@@ -157,6 +170,7 @@ fn portable_receipt_checks_only_with_get() {
                 "{error}"
             );
             assert!(!message.contains("intent is reserved"));
+            assert!(!message.contains("was submitted"), "{message}");
             error.clone()
         };
         let target = failure("alice/other");
@@ -184,7 +198,12 @@ fn portable_receipt_checks_only_with_get() {
         let denied = failure("alice/project");
         assert_eq!(denied["code"], "api_error");
         assert_eq!(denied["status"], 403);
-        if !reply {
+        if reply {
+            check(
+                "invalid_write_target",
+                "could not verify the selected position group",
+            );
+        } else {
             check("no_match", "No matching visible comment");
             check("ambiguous_match", "Multiple matching comments");
         }

@@ -130,11 +130,15 @@ fn page(with_review: bool, author: &str) -> String {
         .replace(">alice</a>", ">AUTHOR</a>")
         .replace("AUTHOR", author);
     let reviews = if with_review {
-        format!("<div class=panel><div class=panel-heading><span class=monospace>new file.txt</span></div><div class=fold-comments-1><div class=panel-body>{fragment}</div></div></div>")
+        review_panel(1, &fragment)
     } else {
         String::new()
     };
     format!("<ul id=pullreq-tab><li class=active><a href='/alice/project/pull/1'>Conversation</a></li></ul><div id=comment-list><div class='panel issue-comment-box'><div id=issueContent>PR</div></div>{reviews}</div>")
+}
+
+fn review_panel(anchor: u64, fragment: &str) -> String {
+    format!("<div class=panel><div class=panel-heading><span class=monospace>new file.txt</span></div><div class=fold-comments-{anchor}><div class=panel-body>{fragment}</div></div></div>")
 }
 
 fn fragment() -> String {
