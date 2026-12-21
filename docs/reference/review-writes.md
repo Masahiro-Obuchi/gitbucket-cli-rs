@@ -64,3 +64,19 @@ The verified 4.44 routes are AJAX POST `commit/<SHA>/comment/_data/new`, `commit
 The server has no conditional head/body write or idempotency-key contract. A push/edit/delete can race after preflight and before POST; post-read verification detects inconsistency but cannot atomically prevent or roll back an applied write. Concurrent external submissions can also make reconciliation ambiguous. The visible conversation cannot prove complete history or stored PR membership. Other releases/layouts and server-side hooks/plugins remain unverified.
 
 Pinned sources: [controller and forms](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/controller/RepositoryViewerController.scala), [comment storage](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/service/CommitsService.scala), [browser comment form](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/twirl/gitbucket/core/repo/commentform.scala.html), [edit form](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/twirl/gitbucket/core/repo/editcomment.scala.html).
+
+## Diagnosing a rejected position
+
+A visible inline comment can have a stale or unusable position after a push. Its displayed `old_line` refers to the saved base and `new_line` to the saved head. A deleted line normally has only an old coordinate. For replies use the comment ID. Never copy that coordinate to the other side or submit a new inline comment to work around a failed reply.
+
+With `--json-errors`, check the optional `error.reason` within `review_write_unavailable` / `invalid_write_target`. The following position checks happen before changing a comment.
+
+| Reason | What to check |
+|---|---|
+| `outdated_position` | The Web page does not mark the target as current. Refresh the PR and inspect the latest diff. |
+| `file_level_position` | The record has no line. File-level writes are unsupported. |
+| `file_not_in_diff` | Check the repository-relative filename, including renames and deletions. |
+| `line_not_in_diff` | The selected side and line are absent from the saved patch with three context lines. Check the comparison and displayed side. |
+| `display_position_mismatch` | The displayed old and new coordinates disagree with the same Git row. Inspect the conversation after recent pushes. |
+
+A group mismatch **after** posting can also return `invalid_write_target`. Check `outcome` and `operations` before considering another write. Reconcile uncertain submissions first. A failure on this run cannot rule out an earlier submission.

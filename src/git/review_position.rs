@@ -164,7 +164,7 @@ fn changed_file(raw: &[u8], selected: &str) -> Result<Vec<String>> {
             );
         }
     }
-    found.ok_or_else(|| invalid("File is not in the saved PR diff. For a rename use the destination path; for a deletion use the old path."))
+    found.ok_or_else(|| invalid_position("file_not_in_diff", "File is not in the saved PR diff. For a rename use the destination path; for a deletion use the old path."))
 }
 
 fn range_start(range: &str) -> Result<u64> {
@@ -233,7 +233,13 @@ fn line_in_patch(patch: &str, path: &str, wanted: u64, side: Side) -> Result<Ver
             });
         }
     }
-    Err(invalid("Line is not present on the selected side of a text diff hunk (3 context lines). No comment was posted."))
+    let side = match side {
+        Side::Old => "old",
+        Side::New => "new",
+    };
+    Err(invalid_position("line_not_in_diff", format!(
+        "Line is not present in the saved diff hunks ({side} line {wanted}, 3 context lines). Check the file and side with gb pr diff. No comment change was sent."
+    )))
 }
 
 #[cfg(test)]

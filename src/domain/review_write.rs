@@ -42,6 +42,13 @@ pub(crate) fn invalid(message: impl Into<String>) -> GbError {
     }
 }
 
+pub(crate) fn invalid_position(reason: &'static str, message: impl Into<String>) -> GbError {
+    GbError::ReviewPosition {
+        reason,
+        message: message.into(),
+    }
+}
+
 pub(crate) fn normalized_body(body: &str) -> Result<String> {
     let body = body.replace("\r\n", "\n").replace('\r', "\n");
     let body = body.trim_matches(|c| c <= '\u{20}');

@@ -794,6 +794,9 @@ fn inline_operations_require_explicit_kind_id_and_web_without_touching_the_netwo
     }
 }
 
+#[path = "pr_review_write/positions.rs"]
+mod positions;
+
 fn identified(env: &GbTestEnv, port: u16, action: &str) -> std::process::Output {
     let mut command = env.repo_api_command(format!("127.0.0.1:{port}/bucket"), "alice/project");
     command
