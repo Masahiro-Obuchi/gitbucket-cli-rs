@@ -49,3 +49,15 @@ fn comment_list_help_uses_comment_json_fields() {
         &["title,user.login"],
     );
 }
+
+#[test]
+fn edit_and_reply_help_distinguish_ids_and_warn_about_uncertain_results() {
+    let env = GbTestEnv::new();
+    let edit = env.help(&["pr", "comment", "edit"], "--help");
+    assert!(edit.contains("comments[].id without --web"));
+    assert!(edit.contains("review_comments[].identity.id with --web"));
+    assert!(edit.contains("gb pr comment edit 42 --kind discussion --id 123"));
+    let reply = env.help(&["pr", "comment", "reply"], "--help");
+    assert!(reply.contains("inspect the PR before posting again"));
+    assert!(reply.contains("gb pr comment reply 42 --kind inline --id 123 --web"));
+}

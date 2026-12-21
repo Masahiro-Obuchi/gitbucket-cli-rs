@@ -60,6 +60,17 @@ To edit a specific discussion comment, use its ID from the discussion list. The 
 
 Comment lists and PR views with `--comments` show ordinary discussion and visible inline and commit comments by default. Use `--kind discussion` or `--kind review` to select one source. `--edit-last` selects the authenticated user's latest ordinary comment. See [review output and coverage](../reference/review-comments.md) and [inline create, edit, reply, and delete](../reference/review-writes.md).
 
+### Reply to an inline comment
+
+In a local clone, choose the ID of a visible, current `inline` record from `review_comments[].identity.id`. Confirm the PR is open and unmerged. Use a new private receipt filename and a stable request ID for each intended reply.
+
+```sh
+gb pr comment reply 42 --kind inline --id 123 --web --body-file reply.md \
+  --request-id review-42-reply-123 --receipt-out reply-123.json --json
+```
+
+The ID selects the record. File and line arguments are for new comments. GitBucket can display a position after a push that no longer matches the saved diff. An old-side line is valid for deletions. Inspect the PR if the position is rejected. A reply is grouped by position, so verification can also fail after posting. [Check the original submission](../reference/review-writes.md#verify-a-handoff-without-posting) before retrying.
+
 ## Review without switching branches
 
 Run these commands in a local clone with `jq` installed. Keep both IDs from the same fetch.
