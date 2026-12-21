@@ -67,12 +67,9 @@ fn reads_only_safe_fields() {
     );
 }
 #[test]
-fn rejects_foreign_id_and_changed_settings() {
+fn rejects_foreign_id_and_requires_explicit_changes() {
     run(&["delete", "7", "--yes"], vec![list(json!([]))], false);
     run(&["delete", "7"], view("push"), false);
-    let mut changed = view("push");
-    changed.extend(view("issues"));
-    run(&["delete", "7", "--yes"], changed, false);
     run(&["edit", "7", "--event", "issues"], view("push"), false);
     run(&["edit", "7", "--event", "push"], view("push"), true);
 }
@@ -355,4 +352,38 @@ fn form_encoding_round_trips_and_unknown_settings_stop_edits() {
         .unwrap();
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("json, form"));
+}
+
+#[test]
+fn edit_and_delete_stop_if_rechecking_the_hook_fails() {
+    for (args, operation) in [
+        (&["edit", "7", "--clear-secret"][..], "update"),
+        (&["delete", "7", "--yes"][..], "deletion"),
+    ] {
+        let mut new_url = hook("push");
+        new_url["config"]["url"] = json!("https://example.org/changed");
+        let mut new_format = hook("push");
+        new_format["config"]["content_type"] = json!("form");
+        for changed in [new_url, new_format, hook("issues")] {
+            let mut script = view("push");
+            script.push(list(json!([changed])));
+            script.push(response("GET", "/7", "200 OK", changed));
+            let error = json_failure(args, script);
+            assert_eq!(
+                error["message"],
+                format!("Webhook changed before {operation}")
+            );
+        }
+
+        let mut missing = view("push");
+        missing.push(list(json!([])));
+        assert_eq!(
+            json_failure(args, missing)["message"],
+            "Webhook not found in this repository"
+        );
+
+        let mut denied = view("push");
+        denied.push(response("GET", "", "403 Forbidden", json!("sensitive")));
+        assert_eq!(json_failure(args, denied)["status"], 403);
+    }
 }

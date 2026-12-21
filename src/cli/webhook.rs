@@ -240,9 +240,9 @@ pub async fn run(
                 }
                 original
             } else {
-                if hooks.view(id).await? != original {
-                    return Err(invalid("Webhook changed before update"));
-                }
+                hooks
+                    .ensure_unchanged(&original, "Webhook changed before update")
+                    .await?;
                 hooks.save(desired, secret, Some(id)).await?
             }
         }
@@ -261,9 +261,9 @@ pub async fn run(
                     return Err(invalid("Deletion cancelled"));
                 }
             }
-            if hooks.view(id).await? != hook {
-                return Err(invalid("Webhook changed before deletion"));
-            }
+            hooks
+                .ensure_unchanged(&hook, "Webhook changed before deletion")
+                .await?;
             hooks.delete(id).await?;
             if args.json {
                 return output::print_json(&serde_json::json!({"id":id,"deleted":true}));
