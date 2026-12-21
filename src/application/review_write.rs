@@ -192,7 +192,7 @@ impl Writer<'_> {
             if row.thread.as_ref().map(|t| &t.id) != parent.thread.as_ref().map(|t| &t.id)
                 || row.thread.is_none()
             {
-                return Err(invalid(format!("Found review {}, but could not verify the selected position group. Inspect the PR before reposting.", row.identity)));
+                return Err(invalid(format!("Found review {}, but could not verify the selected position group. Posting again may create a duplicate comment. Inspect the PR first.", row.identity)));
             }
         }
         self.check_snapshot().await?;
