@@ -715,3 +715,44 @@ fn pr_label_readback_failure_reports_partial_progress_and_stops_before_add() {
         }
     }
 }
+
+#[test]
+fn empty_label_elements_stop_mixed_pr_edits_before_http() {
+    let env = GbTestEnv::new();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    for flag in ["--add-label", "--remove-label"] {
+        for value in ["", ",ready", "ready,", "ready,,bug"] {
+            let output = env
+                .repo_api_command(listener.local_addr().unwrap().to_string(), "alice/project")
+                .env("GB_HTTP_TIMEOUT", "1")
+                .args([
+                    "--json-errors",
+                    "pr",
+                    "edit",
+                    "5",
+                    "--title",
+                    "Updated",
+                    flag,
+                    "ready",
+                    flag,
+                    value,
+                ])
+                .output()
+                .unwrap();
+            assert_failure(&output);
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert!(
+                error["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("must be nonempty"),
+                "{error}"
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+}
