@@ -3,16 +3,29 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(from = "String", rename_all = "lowercase")]
 pub enum ContentType {
     Json,
     Form,
     // Keep unsupported settings on the existing validation error path.
-    #[serde(other, skip_serializing)]
+    #[serde(skip_serializing)]
     Unsupported,
 }
 
+// GitBucket sends a string. Serde's default enum decoder also accepts {"json":null}.
+impl From<String> for ContentType {
+    fn from(value: String) -> Self {
+        Self::SUPPORTED
+            .iter()
+            .copied()
+            .find(|kind| kind.as_str() == value)
+            .unwrap_or(Self::Unsupported)
+    }
+}
+
 impl ContentType {
+    pub const SUPPORTED: &'static [Self] = &[Self::Json, Self::Form];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Json => "json",
@@ -105,5 +118,37 @@ impl Hook {
             events: &self.settings.events,
             content_type: self.settings.config.content_type,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ContentType;
+    use serde_json::json;
+
+    #[test]
+    fn content_type_requires_a_string_and_preserves_unknown_format_handling() {
+        for value in [
+            json!({"json":null}),
+            json!({"form":null}),
+            json!(null),
+            json!(123),
+            json!([]),
+            json!(true),
+        ] {
+            assert!(
+                serde_json::from_value::<ContentType>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        assert!(matches!(
+            serde_json::from_value::<ContentType>(json!("xml")),
+            Ok(ContentType::Unsupported)
+        ));
+        for &format in ContentType::SUPPORTED {
+            let value = serde_json::to_value(format).unwrap();
+            assert_eq!(value, format.as_str());
+            assert!(serde_json::from_value::<ContentType>(value).unwrap() == format);
+        }
     }
 }

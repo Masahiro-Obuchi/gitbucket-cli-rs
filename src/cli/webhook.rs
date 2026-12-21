@@ -10,7 +10,7 @@ use std::io::Read;
 
 impl clap::ValueEnum for ContentType {
     fn value_variants<'a>() -> &'a [Self] {
-        &[Self::Json, Self::Form]
+        Self::SUPPORTED
     }
 
     fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {

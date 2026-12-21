@@ -20,10 +20,10 @@ fn list(value: Value) -> ScriptedResponse {
     response("GET", "", "200 OK", value)
 }
 fn view(event: &str) -> Vec<ScriptedResponse> {
-    vec![
-        list(json!([hook(event)])),
-        response("GET", "/7", "200 OK", hook(event)),
-    ]
+    view_hook(hook(event))
+}
+fn view_hook(value: Value) -> Vec<ScriptedResponse> {
+    vec![list(json!([value])), response("GET", "/7", "200 OK", value)]
 }
 fn run(
     args: &[&str],
@@ -248,6 +248,13 @@ fn test_sends_once_and_discards_receiver_details() {
 }
 
 fn json_failure(args: &[&str], script: Vec<ScriptedResponse>) -> Value {
+    json_failure_with_requests(args, script).0
+}
+
+fn json_failure_with_requests(
+    args: &[&str],
+    script: Vec<ScriptedResponse>,
+) -> (Value, Vec<CapturedRequest>) {
     let env = GbTestEnv::new();
     let (port, server) = spawn_scripted_server(script);
     let out = env
@@ -256,10 +263,13 @@ fn json_failure(args: &[&str], script: Vec<ScriptedResponse>) -> Value {
         .args(args)
         .output()
         .unwrap();
-    server.join().unwrap();
+    let requests = server.join().unwrap();
     assert!(!out.status.success() && out.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("sensitive"));
-    serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].clone()
+    (
+        serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].clone(),
+        requests,
+    )
 }
 
 #[test]
@@ -309,16 +319,10 @@ fn webhook_errors_preserve_status_and_write_outcome() {
 fn form_encoding_round_trips_and_unknown_settings_stop_edits() {
     let mut hook = hook("push");
     hook["config"]["content_type"] = json!("form");
-    let read = || {
-        vec![
-            list(json!([hook])),
-            response("GET", "/7", "200 OK", hook.clone()),
-        ]
-    };
     let mut script = view("push");
     script.extend(view("push"));
     script.push(response("PATCH", "/7", "200 OK", hook.clone()));
-    script.extend(read());
+    script.extend(view_hook(hook.clone()));
     let (output, requests) = run(
         &[
             "edit",
@@ -337,7 +341,9 @@ fn form_encoding_round_trips_and_unknown_settings_stop_edits() {
         serde_json::from_str::<Value>(&output).unwrap()["content_type"],
         "form"
     );
-    assert!(run(&["view", "7"], read(), true).0.contains("\tform\t"));
+    assert!(run(&["view", "7"], view_hook(hook.clone()), true)
+        .0
+        .contains("\tform\t"));
 
     hook["config"]["content_type"] = json!("sensitive");
     let error = json_failure(&["edit", "7", "--clear-secret"], vec![list(json!([hook]))]);
@@ -366,8 +372,7 @@ fn edit_and_delete_stop_if_rechecking_the_hook_fails() {
         new_format["config"]["content_type"] = json!("form");
         for changed in [new_url, new_format, hook("issues")] {
             let mut script = view("push");
-            script.push(list(json!([changed])));
-            script.push(response("GET", "/7", "200 OK", changed));
+            script.extend(view_hook(changed));
             let error = json_failure(args, script);
             assert_eq!(
                 error["message"],
@@ -385,5 +390,31 @@ fn edit_and_delete_stop_if_rechecking_the_hook_fails() {
         let mut denied = view("push");
         denied.push(response("GET", "", "403 Forbidden", json!("sensitive")));
         assert_eq!(json_failure(args, denied)["status"], 403);
+    }
+}
+
+#[test]
+fn non_string_content_types_stop_edit_and_delete_before_writing() {
+    for args in [&["edit", "7", "--clear-secret"], &["delete", "7", "--yes"]] {
+        for format in ["json", "form"] {
+            let mut valid = hook("push");
+            valid["config"]["content_type"] = json!(format);
+            let mut malformed = valid.clone();
+            malformed["config"]["content_type"] = json!({(format):null});
+            // A view reads the list and detail, once initially and again before writing.
+            for index in 0..4 {
+                let mut script = view_hook(valid.clone());
+                script.extend(view_hook(valid.clone()));
+                script.truncate(index);
+                script.push(view_hook(malformed.clone()).remove(index % 2));
+                let (error, requests) = json_failure_with_requests(args, script);
+                assert_eq!(requests.len(), index + 1);
+                assert!(requests.iter().all(|request| request.method == "GET"));
+                assert_eq!(
+                    error["cause"], "invalid_json",
+                    "{args:?} {format} GET {index}: {error}"
+                );
+            }
+        }
     }
 }
