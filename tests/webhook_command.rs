@@ -186,10 +186,25 @@ fn test_sends_once_and_discards_receiver_details() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("url");
     std::fs::write(&path, URL).unwrap();
-    for (response, ok, expected) in [
-        (json!({"status":202,"body":"sensitive"}), true, "202"),
-        (json!({"status":403,"headers":["sensitive"]}), false, "403"),
-        (json!({"error":"sensitive timeout"}), false, "unverified"),
+    for (response, ok, expected, format) in [
+        (
+            json!({"status":202,"body":"sensitive"}),
+            true,
+            "202",
+            "form",
+        ),
+        (
+            json!({"status":403,"headers":["sensitive"]}),
+            false,
+            "403",
+            "json",
+        ),
+        (
+            json!({"error":"sensitive timeout"}),
+            false,
+            "unverified",
+            "json",
+        ),
     ] {
         let (port, server) =
             spawn_scripted_server(support::mock_http::with_verified_web_session(vec![
@@ -214,6 +229,11 @@ fn test_sends_once_and_discards_receiver_details() {
                 "--yes",
                 "--json",
             ])
+            .args(if format == "form" {
+                &["--content-type", "form"][..]
+            } else {
+                &[]
+            })
             .output()
             .unwrap();
         let all = format!(
@@ -226,7 +246,7 @@ fn test_sends_once_and_discards_receiver_details() {
         assert!(all.contains(expected), "{all}");
         let requests = server.join().unwrap();
         let form = &requests.last().unwrap().body;
-        assert!(form.contains("ctype=json") && form.contains("token="));
+        assert!(form.contains(&format!("ctype={format}")) && form.contains("token="));
     }
 }
 
@@ -286,4 +306,53 @@ fn webhook_errors_preserve_status_and_write_outcome() {
     );
     assert_eq!(err["status"], 403);
     assert_eq!(err["outcome"], "unverified");
+}
+
+#[test]
+fn form_encoding_round_trips_and_unknown_settings_stop_edits() {
+    let mut hook = hook("push");
+    hook["config"]["content_type"] = json!("form");
+    let read = || {
+        vec![
+            list(json!([hook])),
+            response("GET", "/7", "200 OK", hook.clone()),
+        ]
+    };
+    let mut script = view("push");
+    script.extend(view("push"));
+    script.push(response("PATCH", "/7", "200 OK", hook.clone()));
+    script.extend(read());
+    let (output, requests) = run(
+        &[
+            "edit",
+            "7",
+            "--content-type",
+            "form",
+            "--clear-secret",
+            "--json",
+        ],
+        script,
+        true,
+    );
+    let body: Value = serde_json::from_str(&requests[4].body).unwrap();
+    assert_eq!(body["config"]["content_type"], "form");
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap()["content_type"],
+        "form"
+    );
+    assert!(run(&["view", "7"], read(), true).0.contains("\tform\t"));
+
+    hook["config"]["content_type"] = json!("sensitive");
+    let error = json_failure(&["edit", "7", "--clear-secret"], vec![list(json!([hook]))]);
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("Webhook read failed"));
+    let invalid = GbTestEnv::new()
+        .repo_api_command("127.0.0.1:1", "a/b")
+        .args(["webhook", "edit", "7", "--content-type", "xml"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("json, form"));
 }

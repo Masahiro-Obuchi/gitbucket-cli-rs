@@ -2,6 +2,26 @@ use crate::error::{GbError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentType {
+    Json,
+    Form,
+    // Keep unsupported settings on the existing validation error path.
+    #[serde(other, skip_serializing)]
+    Unsupported,
+}
+
+impl ContentType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Form => "form",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Hook {
     pub id: i32,
@@ -17,7 +37,7 @@ pub struct HookSettings {
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct Config {
     pub url: String,
-    pub content_type: String,
+    pub content_type: ContentType,
 }
 
 #[derive(Serialize)]
@@ -25,7 +45,7 @@ pub struct Summary<'a> {
     pub id: i32,
     pub host: String,
     pub events: &'a BTreeSet<String>,
-    pub content_type: &'a str,
+    pub content_type: ContentType,
 }
 
 pub fn valid_event(s: &str) -> bool {
@@ -58,7 +78,7 @@ impl Config {
         let invalid = || GbError::Other("Invalid webhook settings or unsupported event".into());
         let url = url::Url::parse(&self.url).map_err(|_| invalid())?;
         if !matches!(url.scheme(), "http" | "https")
-            || !matches!(self.content_type.as_str(), "json" | "form")
+            || self.content_type == ContentType::Unsupported
         {
             return Err(invalid());
         }
@@ -83,7 +103,7 @@ impl Hook {
             id: self.id,
             host: self.settings.host()?,
             events: &self.settings.events,
-            content_type: &self.settings.config.content_type,
+            content_type: self.settings.config.content_type,
         })
     }
 }

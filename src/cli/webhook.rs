@@ -2,11 +2,21 @@ use super::common::RepoContext;
 use crate::{
     api::webhook::Hooks,
     error::{GbError, Result},
-    models::webhook::{valid_event, Config, Hook, HookSettings},
+    models::webhook::{valid_event, Config, ContentType, Hook, HookSettings},
     output,
 };
 use clap::{Args, Subcommand};
 use std::io::Read;
+
+impl clap::ValueEnum for ContentType {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[Self::Json, Self::Form]
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        (*self != Self::Unsupported).then(|| clap::builder::PossibleValue::new(self.as_str()))
+    }
+}
 
 #[derive(Args)]
 pub struct WebhookArgs {
@@ -52,8 +62,8 @@ enum Command {
         #[arg(long)]
         secret_file: Option<String>,
         /// Encoding for the test payload
-        #[arg(long,value_parser=["json","form"],default_value="json")]
-        content_type: String,
+        #[arg(long, value_enum, default_value_t = ContentType::Json)]
+        content_type: ContentType,
         /// Permit GitBucket Web authentication
         #[arg(long, required = true)]
         web: bool,
@@ -76,8 +86,8 @@ struct Settings {
     #[arg(long, value_delimiter = ',')]
     event: Vec<String>,
     /// Encoding for webhook payloads
-    #[arg(long,value_parser=["json","form"])]
-    content_type: Option<String>,
+    #[arg(long, value_enum)]
+    content_type: Option<ContentType>,
     /// Read a replacement signing secret from a file or - for stdin
     #[arg(long)]
     secret_file: Option<String>,
@@ -209,7 +219,7 @@ pub async fn run(
                 events: ["push".into()].into(),
                 config: Config {
                     url: url_input(url_file, settings.secret_file.as_deref()).await?,
-                    content_type: "json".into(),
+                    content_type: ContentType::Json,
                 },
             };
             let secret = settings.apply(&mut hook).await?;
@@ -275,7 +285,7 @@ fn print_summary(summary: crate::models::webhook::Summary<'_>) {
         "{}\t{}\t{}\t{}",
         summary.id,
         summary.host,
-        summary.content_type,
+        summary.content_type.as_str(),
         summary.events.iter().cloned().collect::<Vec<_>>().join(",")
     );
 }
