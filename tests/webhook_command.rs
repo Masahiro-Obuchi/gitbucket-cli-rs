@@ -5,6 +5,11 @@ use support::{
     mock_http::{spawn_scripted_server, CapturedRequest, ScriptedResponse},
 };
 
+const MUTATIONS: &[(&[&str], &str)] = &[
+    (&["edit", "7", "--clear-secret"], "update"),
+    (&["delete", "7", "--yes"], "deletion"),
+];
+
 const URL: &str = "https://sensitive:sensitive@example.org/sensitive?sensitive#sensitive";
 fn hook(event: &str) -> Value {
     json!({"id":7,"events":[event],"config":{"content_type":"json","url":URL,"secret":"sensitive"}})
@@ -362,10 +367,7 @@ fn form_encoding_round_trips_and_unknown_settings_stop_edits() {
 
 #[test]
 fn edit_and_delete_stop_if_rechecking_the_hook_fails() {
-    for (args, operation) in [
-        (&["edit", "7", "--clear-secret"][..], "update"),
-        (&["delete", "7", "--yes"][..], "deletion"),
-    ] {
+    for &(args, operation) in MUTATIONS {
         let mut new_url = hook("push");
         new_url["config"]["url"] = json!("https://example.org/changed");
         let mut new_format = hook("push");
@@ -395,7 +397,7 @@ fn edit_and_delete_stop_if_rechecking_the_hook_fails() {
 
 #[test]
 fn non_string_content_types_stop_edit_and_delete_before_writing() {
-    for args in [&["edit", "7", "--clear-secret"], &["delete", "7", "--yes"]] {
+    for &(args, _) in MUTATIONS {
         for format in ["json", "form"] {
             let mut valid = hook("push");
             valid["config"]["content_type"] = json!(format);
