@@ -746,7 +746,9 @@ fn empty_label_elements_stop_mixed_pr_edits_before_http() {
                 error["error"]["message"]
                     .as_str()
                     .unwrap()
-                    .contains("must be nonempty"),
+                    .contains(&format!(
+                        "must not be empty. Remove empty entries or omit {flag}"
+                    )),
                 "{error}"
             );
             assert_eq!(
