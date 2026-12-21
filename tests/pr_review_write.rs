@@ -125,12 +125,8 @@ fn edit_form(id: u64, body: &str) -> String {
 }
 
 fn page(with_review: bool, author: &str) -> String {
-    let fragment = fragment()
-        .replace("/alice\"", "/AUTHOR\"")
-        .replace(">alice</a>", ">AUTHOR</a>")
-        .replace("AUTHOR", author);
     let reviews = if with_review {
-        review_panel(1, &fragment)
+        review_panel(1, &parent_fragment(author))
     } else {
         String::new()
     };
@@ -139,6 +135,27 @@ fn page(with_review: bool, author: &str) -> String {
 
 fn review_panel(anchor: u64, fragment: &str) -> String {
     format!("<div class=panel><div class=panel-heading><span class=monospace>new file.txt</span></div><div class=fold-comments-{anchor}><div class=panel-body>{fragment}</div></div></div>")
+}
+
+fn parent_fragment(author: &str) -> String {
+    fragment()
+        .replace("/alice\"", "/AUTHOR\"")
+        .replace(">alice</a>", ">AUTHOR</a>")
+        .replace("AUTHOR", author)
+}
+
+fn fragment_with_id(id: u64) -> String {
+    fragment()
+        .replace("discussion_r1", &format!("discussion_r{id}"))
+        .replace("commit-comment-1", &format!("commit-comment-{id}"))
+        .replace(
+            "commit-commentContent-1",
+            &format!("commit-commentContent-{id}"),
+        )
+}
+
+fn edit_url(id: u64) -> String {
+    format!("/bucket/alice/project/commit_comments/_data/{id}?dataType=html")
 }
 
 fn fragment() -> String {
@@ -957,34 +974,19 @@ fn editing_an_already_matching_body_is_read_only() {
     assert_eq!(posts(&server.join().unwrap()), 0);
 }
 
-#[test]
-fn reply_to_another_author_adds_at_the_validated_group_and_does_not_edit_the_parent() {
-    let (env, base, head) = fixture();
-    let before = page(true, "bob");
-    let second = fragment()
-        .replace("discussion_r1", "discussion_r2")
-        .replace("commit-comment-1", "commit-comment-2")
-        .replace("commit-commentContent-1", "commit-commentContent-2");
-    let after = before.replace(
-        &fragment()
-            .replace("/alice\"", "/bob\"")
-            .replace(">alice</a>", ">bob</a>"),
-        &format!(
-            "{}{}",
-            fragment()
-                .replace("/alice\"", "/bob\"")
-                .replace(">alice</a>", ">bob</a>"),
-            second
-        ),
-    );
+fn reply_script(base: &str, head: &str, author: &str) -> (Vec<ScriptedResponse>, String) {
+    let parent = parent_fragment(author);
+    let before = page(true, author);
+    let second = fragment_with_id(2);
+    let after = before.replace(&parent, &format!("{parent}{second}"));
     let frames = with_verified_web_session(vec![
-        get_pr(&base, &head),
-        get_pr(&base, &head),
+        get_pr(base, head),
+        get_pr(base, head),
         html("POST", "/bucket/signin", "200 OK", "")
             .with_header("set-cookie", "session=test; Path=/"),
         html("GET", WEB, "200 OK", &before),
-        get_pr(&base, &head),
-        get_pr(&base, &head),
+        get_pr(base, head),
+        get_pr(base, head),
         html(
             "POST",
             &format!("/bucket/alice/project/commit/{head}/comment/_data/new"),
@@ -992,14 +994,16 @@ fn reply_to_another_author_adds_at_the_validated_group_and_does_not_edit_the_par
             &second,
         ),
         html("GET", WEB, "200 OK", &after),
-        html(
-            "GET",
-            "/bucket/alice/project/commit_comments/_data/2?dataType=html",
-            "200 OK",
-            &edit_form(2, "new body"),
-        ),
-        get_pr(&base, &head),
+        html("GET", &edit_url(2), "200 OK", &edit_form(2, "new body")),
+        get_pr(base, head),
     ]);
+    (frames, after)
+}
+
+#[test]
+fn reply_to_another_author_adds_at_the_validated_group_and_does_not_edit_the_parent() {
+    let (env, base, head) = fixture();
+    let (frames, _) = reply_script(&base, &head, "bob");
     let (port, server) = spawn_scripted_server(frames);
     let output = identified(&env, port, "reply");
     assert_success(&output);

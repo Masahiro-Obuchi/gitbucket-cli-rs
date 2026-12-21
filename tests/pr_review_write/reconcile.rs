@@ -9,25 +9,6 @@ fn user(actor: &str) -> ScriptedResponse {
     )
 }
 
-fn reply_fragment() -> String {
-    fragment()
-        .replace("discussion_r1", "discussion_r2")
-        .replace("commit-comment-1", "commit-comment-2")
-        .replace("commit-commentContent-1", "commit-commentContent-2")
-}
-
-fn prepare_reply(frames: &mut [ScriptedResponse]) -> (String, String) {
-    let second = reply_fragment();
-    let after = page(true, "alice").replace(&fragment(), &format!("{}{second}", fragment()));
-    let raw = EDIT.replace("/1?", "/2?");
-    let n = frames.len();
-    frames[n - 7].body = page(true, "alice");
-    frames[n - 4].body = second;
-    frames[n - 3].body = after.clone();
-    frames[n - 2] = html("GET", &raw, "200 OK", &edit_form(2, "new body"));
-    (after, raw)
-}
-
 fn submit(env: &GbTestEnv, port: u16, reply: bool) -> std::path::PathBuf {
     let receipt = env.path().join("handoff.json");
     let host = format!("127.0.0.1:{port}/bucket");
@@ -84,19 +65,18 @@ fn reconcile(
 #[test]
 fn portable_reply_receipt_rejects_different_position_group() {
     let (env, base, head) = fixture();
-    let mut frames = script(&base, &head, "success");
-    let (_, raw) = prepare_reply(&mut frames);
+    let (mut frames, _) = reply_script(&base, &head, "alice");
     let start = frames.len();
     let parent = review_panel(1, &fragment());
     let split = page(true, "alice").replace(
         &parent,
-        &format!("{parent}{}", review_panel(2, &reply_fragment())),
+        &format!("{parent}{}", review_panel(2, &fragment_with_id(2))),
     );
     frames.extend([
         get_pr(&base, &head),
         user("alice"),
         html("GET", WEB, "200 OK", &split),
-        html("GET", &raw, "200 OK", &edit_form(2, "new body")),
+        html("GET", &edit_url(2), "200 OK", &edit_form(2, "new body")),
     ]);
     let (port, server) = spawn_scripted_server(frames);
     let receipt = submit(&env, port, true);
@@ -122,13 +102,13 @@ fn portable_reply_receipt_rejects_different_position_group() {
 fn portable_receipt_checks_only_with_get() {
     for reply in [false, true] {
         let (env, base, head) = fixture();
-        let mut frames = script(&base, &head, "success");
-        let id = if reply { 2 } else { 1 };
-        let (after, raw) = if reply {
-            prepare_reply(&mut frames)
+        let (mut frames, after) = if reply {
+            reply_script(&base, &head, "alice")
         } else {
-            (page(true, "alice"), EDIT.to_owned())
+            (script(&base, &head, "success"), page(true, "alice"))
         };
+        let id = if reply { 2 } else { 1 };
+        let raw = edit_url(id);
         let start = frames.len();
         let pr = || get_pr(&base, &head);
         let list = || html("GET", WEB, "200 OK", &after);
@@ -159,10 +139,7 @@ fn portable_receipt_checks_only_with_get() {
             html("GET", PR, "403 Forbidden", ""),
         ]);
         if !reply {
-            let third = fragment()
-                .replace("discussion_r1", "discussion_r3")
-                .replace("commit-comment-1", "commit-comment-3")
-                .replace("commit-commentContent-1", "commit-commentContent-3");
+            let third = fragment_with_id(3);
             let ambiguous = after.replace(&fragment(), &format!("{}{third}", fragment()));
             frames.extend([
                 pr(),
@@ -172,12 +149,7 @@ fn portable_receipt_checks_only_with_get() {
                 user("alice"),
                 html("GET", WEB, "200 OK", &ambiguous),
                 edit(),
-                html(
-                    "GET",
-                    &EDIT.replace("/1?", "/3?"),
-                    "200 OK",
-                    &edit_form(3, "new body"),
-                ),
+                html("GET", &edit_url(3), "200 OK", &edit_form(3, "new body")),
             ]);
         }
         let (port, server) = spawn_scripted_server(frames);
