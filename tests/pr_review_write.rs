@@ -856,6 +856,12 @@ fn explicit_id_never_edits_another_author_outdated_or_nonexistent_review() {
         let output = identified(&env, port, "edit");
         assert_failure(&output);
         assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(
+            error["error"]["outcome"], "not_attempted",
+            "{mode}: {error}"
+        );
+        assert_eq!(error["error"]["phase"], "preflight");
         assert_eq!(posts(&server.join().unwrap()), 0);
     }
 }
@@ -865,6 +871,7 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
     for mode in [
         "edit",
         "edit-wrong-body",
+        "edit-denied",
         "delete",
         "delete-denied-readback",
     ] {
@@ -885,7 +892,11 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
             html(
                 "POST",
                 &format!("/bucket/alice/project/commit_comments/{action}/1"),
-                "200 OK",
+                if mode == "edit-denied" {
+                    "403 Forbidden"
+                } else {
+                    "200 OK"
+                },
                 "{}",
             ),
             html("GET", WEB, "200 OK", &page(action == "edit", "alice")),
@@ -916,6 +927,9 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
                 "",
             )
         });
+        if mode == "edit-denied" {
+            frames.truncate(frames.len() - 2);
+        }
         if matches!(mode, "edit" | "delete") {
             frames.push(get_pr(&base, &head));
         }
@@ -926,7 +940,15 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
         } else {
             assert_failure(&output);
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(error["error"]["outcome"], "unverified");
+            if mode == "edit-denied" {
+                assert_eq!(error["error"]["outcome"], "failed");
+                assert_eq!(error["error"]["phase"], "submission");
+            } else {
+                assert_eq!(error["error"]["outcome"], "unverified");
+                if action == "edit" {
+                    assert_eq!(error["error"]["phase"], "verification");
+                }
+            }
         }
         assert_eq!(posts(&server.join().unwrap()), 1);
     }

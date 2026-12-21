@@ -540,7 +540,9 @@ pub async fn run(
                         cli_repo,
                         cli_profile,
                         target,
-                        super::input::body(body, body_file, editor).await?,
+                        super::input::body(body, body_file, editor)
+                            .await
+                            .map_err(crate::error::GbError::edit_preflight)?,
                     )
                     .await
                 }

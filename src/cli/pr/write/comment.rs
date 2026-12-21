@@ -1,6 +1,6 @@
 use crate::cli::common::RepoContext;
 use crate::cli::issue_like::latest_comment_by_current_user;
-use crate::error::{GbError, Result};
+use crate::error::{EditPhase, GbError, Result};
 use crate::models::comment::{Comment, CreateComment};
 use crate::output;
 
@@ -74,25 +74,24 @@ fn print_comment_result(comment: &Comment, pr_number: u64, edited: bool, json: b
 }
 
 async fn discussion_body(ctx: &RepoContext, number: u64, id: u64, author: &str) -> Result<String> {
-    let comments = ctx
+    let comment = ctx
         .client
-        .list_issue_comments(&ctx.owner, &ctx.repo, number)
-        .await?;
-    let mut matches = comments.iter().filter(|comment| comment.id == id);
-    let Some(comment) = matches.next().filter(|_| matches.next().is_none()) else {
-        return Err(GbError::Other(format!(
-            "Expected one discussion comment {id} on PR #{number}"
-        )));
-    };
+        .discussion_for_edit(&ctx.owner, &ctx.repo, number, id)
+        .await?
+        .ok_or_else(|| GbError::Discussion {
+            cause: "discussion_comment_not_found",
+            message: format!("Discussion comment {id} was not found on PR #{number}"),
+        })?;
     if author.trim().is_empty()
         || comment
             .user
             .as_ref()
             .is_none_or(|user| user.login != author)
     {
-        return Err(GbError::Other(format!(
-            "Cannot verify ownership of discussion comment {id}"
-        )));
+        return Err(GbError::Discussion {
+            cause: "discussion_author_unverified",
+            message: format!("Cannot verify ownership of discussion comment {id}"),
+        });
     }
     comment
         .body
@@ -107,21 +106,26 @@ pub(in crate::cli::pr) async fn edit_discussion(
     target: super::super::EditTargetArgs,
     input: crate::cli::input::BodyInput,
 ) -> Result<()> {
-    let ctx = RepoContext::resolve(hostname, cli_repo, cli_profile)?;
     let (number, id) = (target.number, target.id);
-    super::super::target::require_pull_request(&ctx, number).await?;
-    let user = ctx.client.current_user().await?;
-    let author = &user.login;
-    let read = || discussion_body(&ctx, number, id, author);
-    let original = read().await?;
-    let body = crate::cli::input::comment_seed(input, &original).await?;
-    let current = read().await?;
-    if current != body {
-        if current != original {
-            return Err(GbError::Other(format!(
-                "Discussion comment {id} changed during editing"
-            )));
+    let (ctx, author, body, needs_update) = async {
+        let ctx = RepoContext::resolve(hostname, cli_repo, cli_profile)?;
+        super::super::target::require_pull_request(&ctx, number).await?;
+        let author = ctx.client.current_user().await?.login.clone();
+        let original = discussion_body(&ctx, number, id, &author).await?;
+        let body = crate::cli::input::comment_seed(input, &original).await?;
+        let current = discussion_body(&ctx, number, id, &author).await?;
+        let needs_update = current != body;
+        if needs_update && current != original {
+            return Err(GbError::Discussion {
+                cause: "discussion_comment_changed",
+                message: format!("Discussion comment {id} changed during editing"),
+            });
         }
+        Ok((ctx, author, body, needs_update))
+    }
+    .await
+    .map_err(GbError::edit_preflight)?;
+    if needs_update {
         // A lost response may still mean the edit was saved. Never replay the PATCH.
         let update = ctx
             .client
@@ -132,19 +136,23 @@ pub(in crate::cli::pr) async fn edit_discussion(
                 &CreateComment { body: body.clone() },
             )
             .await;
-        let saved = read().await;
+        let saved = discussion_body(&ctx, number, id, &author).await;
         if !matches!(&saved, Ok(value) if value == &body) {
+            let submission_error = match update {
+                Err(error) if error.is_edit_rejection() => {
+                    return Err(error.edit_error(EditPhase::Submission))
+                }
+                other => other.err(),
+            };
             let context = format!("Cannot verify saved body for discussion comment {id} on PR #{number}. Inspect it before retrying.");
-            let source = match update.err().or_else(|| saved.err()) {
+            let source = match submission_error.or_else(|| saved.err()) {
                 Some(source) => GbError::Context {
                     context,
                     source: Box::new(source),
                 },
                 None => GbError::Other(context),
             };
-            return Err(GbError::Unverified {
-                source: Box::new(source),
-            });
+            return Err(source.edit_error(EditPhase::Verification));
         }
     }
     if target.json {

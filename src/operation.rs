@@ -47,6 +47,10 @@ impl Progress {
         index
     }
 
+    pub fn status(&self, index: usize) -> Status {
+        self.operations[index].status
+    }
+
     pub fn actor(&mut self, actor: &str) {
         for operation in &mut self.operations {
             if matches!(operation.route, Route::Web) {

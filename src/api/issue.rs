@@ -48,9 +48,33 @@ impl ApiClient {
         repo: &str,
         number: u64,
     ) -> Result<Vec<Comment>> {
+        self.issue_comments(owner, repo, number, Collection::Comments)
+            .await
+    }
+
+    pub(crate) async fn discussion_for_edit(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        target: u64,
+    ) -> Result<Option<Comment>> {
+        let comments = self
+            .issue_comments(owner, repo, number, Collection::CommentsForEdit { target })
+            .await?;
+        Ok(comments.into_iter().find(|comment| comment.id == target))
+    }
+
+    async fn issue_comments(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        contract: Collection,
+    ) -> Result<Vec<Comment>> {
         self.collection(
             &format!("/repos/{owner}/{repo}/issues/{number}/comments?per_page=100"),
-            Collection::Comments,
+            contract,
         )
         .await
     }

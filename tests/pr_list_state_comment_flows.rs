@@ -365,6 +365,13 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
         "noop",
         "wrong user",
         "absent",
+        "duplicate",
+        "missing after patch",
+        "preflight denied",
+        "changed",
+        "vanished",
+        "patch denied",
+        "patch timeout",
         "unknown",
         "wrong body",
         "changed author",
@@ -384,6 +391,14 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
         match case {
             "wrong user" => frames.push(list("bob", "old")),
             "absent" => frames.push(ScriptedResponse::json(LIST, "200 OK", "[]")),
+            "duplicate" => frames.push(ScriptedResponse::json(LIST, "200 OK",
+                r#"[{"id":12,"user":{"login":"alice"},"body":"old"},{"id":12,"user":{"login":"bob"},"body":"other"}]"#)),
+            "preflight denied" => frames.push(ScriptedResponse::json(LIST, "403 Forbidden", "{}")),
+            "changed" => frames.extend([list("alice", "old"), list("alice", "concurrent")]),
+            "vanished" => frames.extend([
+                list("alice", "old"),
+                ScriptedResponse::json(LIST, "200 OK", "[]"),
+            ]),
             "unknown" => frames.push(ScriptedResponse::json(
                 LIST,
                 "200 OK",
@@ -392,7 +407,11 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
             "noop" => frames.extend([list("alice", desired), list("alice", desired)]),
             _ => {
                 frames.extend([list("alice", "old"), list("alice", "old")]);
-                let status = if matches!(case, "lost response" | "both failed") {
+                let status = if case == "patch denied" {
+                    "403 Forbidden"
+                } else if case == "patch timeout" {
+                    "408 Request Timeout"
+                } else if matches!(case, "lost response" | "both failed") {
                     "502 Bad Gateway"
                 } else {
                     "200 OK"
@@ -403,6 +422,8 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
                     r#"{"id":12,"user":{"login":"alice"}}"#,
                 ));
                 frames.push(match case {
+                    "missing after patch" => ScriptedResponse::json(LIST, "200 OK", "[]"),
+                    "patch denied" | "patch timeout" => list("alice", "old"),
                     "wrong body" => list("alice", "Edited"),
                     "changed author" => list("bob", desired),
                     "read failure" | "both failed" => {
@@ -432,7 +453,23 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
             .output()
             .unwrap();
         let requests = server.join().unwrap();
-        if requests.len() == 6 {
+        let sent = !matches!(
+            case,
+            "noop"
+                | "wrong user"
+                | "absent"
+                | "unknown"
+                | "duplicate"
+                | "preflight denied"
+                | "changed"
+                | "vanished"
+        );
+        assert_eq!(
+            requests.iter().filter(|r| r.method == "PATCH").count(),
+            usize::from(sent),
+            "{case}"
+        );
+        if sent {
             assert_eq!(
                 serde_json::from_str::<Value>(&requests[4].body).unwrap()["body"],
                 desired
@@ -454,7 +491,25 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
         } else {
             assert!(!output.status.success(), "{case}");
             let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
-            if requests.len() == 6 {
+            let err = &error["error"];
+            if !sent {
+                assert_eq!(err["outcome"], "not_attempted", "{case}: {error}");
+                assert_eq!(err["phase"], "preflight");
+                if matches!(case, "absent" | "vanished") {
+                    assert_eq!(err["cause"], "discussion_comment_not_found");
+                }
+                if case == "duplicate" {
+                    assert_eq!(err["cause"], "discussion_comment_ambiguous");
+                }
+                if case == "preflight denied" {
+                    assert_eq!(err["status"], 403);
+                }
+            } else if case == "patch denied" {
+                assert_eq!(err["outcome"], "failed");
+                assert_eq!(err["phase"], "submission");
+                assert_eq!(err["status"], 403);
+            } else {
+                assert_eq!(err["phase"], "verification");
                 assert_eq!(error["error"]["outcome"], "unverified", "{error}");
                 if case == "both failed" {
                     assert_eq!(error["error"]["status"], 502, "{error}");
@@ -483,5 +538,35 @@ fn discussion_edit_rejects_inline_options_and_stays_edit_only() {
         if action == "edit" && kind == "discussion" {
             assert!(String::from_utf8_lossy(&output.stderr).contains("only valid for inline edits"));
         }
+    }
+}
+
+#[test]
+fn comment_edit_input_failure_is_preflight_for_both_kinds() {
+    let env = GbTestEnv::new();
+    for kind in ["inline", "discussion"] {
+        let mut cmd = env.repo_api_command("127.0.0.1:1", "alice/project");
+        cmd.args([
+            "--json-errors",
+            "pr",
+            "comment",
+            "edit",
+            "5",
+            "--kind",
+            kind,
+            "--id",
+            "12",
+            "--body-file",
+        ])
+        .arg(env.path().join("missing-body.md"));
+        if kind == "inline" {
+            cmd.arg("--web");
+        }
+        let output = cmd.output().unwrap();
+        assert!(!output.status.success());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "io_error");
+        assert_eq!(error["error"]["phase"], "preflight");
+        assert_eq!(error["error"]["outcome"], "not_attempted");
     }
 }

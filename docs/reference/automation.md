@@ -212,3 +212,17 @@ Traversal is not a snapshot: concurrent creation/deletion/state changes can move
 - [IssuesService](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/service/IssuesService.scala) selects Issues versus PullRequests, slices with PullRequestLimit and joins the base repository for the collection; [PullRequestService](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/service/PullRequestService.scala) defines the 25-row limit and retrieves canonical head details.
 - [Comment API](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/controller/api/ApiIssueCommentControllerBase.scala) returns the complete comment collection without page/per_page slicing.
 - [ApiPullRequest](https://github.com/gitbucket/gitbucket/blob/4.44.0/src/main/scala/gitbucket/core/api/ApiPullRequest.scala) constructs head repository metadata and label from the supplied repository.
+
+## Comment edits by ID
+
+For `gb --json-errors pr comment edit NUMBER --kind discussion|inline --id ID ...`, inspect both `error.phase` and `error.outcome` on runtime failure. These describe the comment edit only. Web login, Git fetch and read requests may have occurred during preflight.
+
+| Phase | Outcome | How to respond |
+|---|---|---|
+| `preflight` | `not_attempted` | The CLI stopped before attempting the comment change. Check the target, author, input and permissions. |
+| `submission` | `failed` | The edit endpoint explicitly rejected the change. Resolve the rejection before another attempt. |
+| `verification` | `unverified` | The edit may have taken effect. Read back the same ID and author before deciding what to do. |
+
+For example, an absent discussion ID in a successfully read list returns `cause: discussion_comment_not_found` with `outcome: not_attempted` during preflight. If the ID disappears during readback after PATCH, the outcome is unverified. A 403 from a read is different from a rejection by the edit endpoint. If a response is lost but readback confirms the requested body, the command succeeds without resending the edit.
+
+These fields are optional. Missing fields do not prove that no write occurred. Argument errors, output failures, older versions and other commands such as `--edit-last` do not have this edit contract.
