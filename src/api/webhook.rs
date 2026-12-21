@@ -84,13 +84,6 @@ impl Hooks<'_> {
         Ok(detail)
     }
 
-    pub async fn ensure_unchanged(&self, original: &Hook, changed: &'static str) -> Result<()> {
-        if self.view(original.id).await? != *original {
-            return Err(GbError::Other(changed.into()));
-        }
-        Ok(())
-    }
-
     pub async fn save(
         &self,
         desired: HookSettings,
