@@ -689,27 +689,3 @@ pub async fn run(
         },
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{review_write::InlineTarget, ReviewTargetArgs};
-
-    #[test]
-    fn inline_conversion_checks_kind_and_web_even_without_clap() {
-        for (kind, web, valid) in [
-            ("inline", true, true),
-            ("inline", false, false),
-            ("discussion", true, false),
-        ] {
-            let target = ReviewTargetArgs {
-                number: 1,
-                kind: kind.into(),
-                id: 2,
-                commit: None,
-                web,
-                json: false,
-            };
-            assert_eq!(InlineTarget::try_from(target).is_ok(), valid);
-        }
-    }
-}

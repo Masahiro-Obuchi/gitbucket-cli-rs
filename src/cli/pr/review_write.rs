@@ -329,3 +329,35 @@ pub(super) async fn reconcile(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::InlineTarget;
+    use crate::cli::pr::ReviewTargetArgs;
+
+    #[test]
+    fn inline_conversion_checks_kind_and_web_even_without_clap() {
+        for (kind, web, valid) in [
+            ("inline", true, true),
+            ("inline", false, false),
+            ("discussion", true, false),
+        ] {
+            let target = ReviewTargetArgs {
+                number: 1,
+                kind: kind.into(),
+                id: 2,
+                commit: None,
+                web,
+                json: false,
+            };
+            let result = InlineTarget::try_from(target);
+            if valid {
+                let inline = result.unwrap();
+                assert_eq!(inline.number, 1);
+                assert_eq!(inline.id, 2);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+}
