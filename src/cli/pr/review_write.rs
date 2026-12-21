@@ -1,5 +1,5 @@
 //! CLI input/authentication and Git adapter composition for review mutations.
-use super::{PrCommentArgs, ReviewTargetArgs};
+use super::{InlineTarget, PrCommentArgs};
 use crate::application::{pull_request::load_saved_pull_request, review_write::Writer};
 use crate::cli::common::{create_web_session, RepoContext};
 use crate::domain::{pull_request::CommitId, review_write::*};
@@ -37,7 +37,7 @@ impl Request {
     }
 
     pub fn identified(
-        target: ReviewTargetArgs,
+        target: InlineTarget,
         action: Action,
         body: Option<String>,
         body_file: Option<PathBuf>,

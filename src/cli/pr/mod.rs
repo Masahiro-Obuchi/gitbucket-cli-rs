@@ -400,6 +400,25 @@ pub struct ReviewTargetArgs {
     pub json: bool,
 }
 
+// Only construct this after checking the operation's kind and Web permission.
+struct InlineTarget {
+    number: u64,
+    id: u64,
+    commit: Option<String>,
+    json: bool,
+}
+
+impl From<ReviewTargetArgs> for InlineTarget {
+    fn from(target: ReviewTargetArgs) -> Self {
+        Self {
+            number: target.number,
+            id: target.id,
+            commit: target.commit,
+            json: target.json,
+        }
+    }
+}
+
 pub async fn run(
     args: PrArgs,
     cli_hostname: &Option<String>,
@@ -545,12 +564,10 @@ pub async fn run(
                     .await
                 }
                 EditCommentKind::Inline => {
-                    let target = ReviewTargetArgs {
+                    let target = InlineTarget {
                         number: target.number,
-                        kind: "inline".into(),
                         id: target.id,
                         commit: target.commit,
-                        web: target.web,
                         json: target.json,
                     };
                     review_write::run(
@@ -599,7 +616,7 @@ pub async fn run(
                     cli_repo,
                     cli_profile,
                     review_write::Request::identified(
-                        target,
+                        target.into(),
                         review_write::Action::Reply,
                         body,
                         body_file,
@@ -616,7 +633,7 @@ pub async fn run(
                     cli_repo,
                     cli_profile,
                     review_write::Request::identified(
-                        target,
+                        target.into(),
                         review_write::Action::Delete,
                         None,
                         None,
