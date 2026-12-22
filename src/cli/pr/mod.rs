@@ -400,24 +400,6 @@ pub struct ReviewTargetArgs {
     pub json: bool,
 }
 
-impl TryFrom<ReviewTargetArgs> for review_write::InlineTarget {
-    type Error = crate::error::GbError;
-
-    fn try_from(target: ReviewTargetArgs) -> Result<Self, Self::Error> {
-        if target.kind != "inline" || !target.web {
-            return Err(crate::domain::review_write::invalid(
-                "Inline operations require --kind inline and --web.",
-            ));
-        }
-        Ok(Self::new(
-            target.number,
-            target.id,
-            target.commit,
-            target.json,
-        ))
-    }
-}
-
 pub async fn run(
     args: PrArgs,
     cli_hostname: &Option<String>,
@@ -563,12 +545,7 @@ pub async fn run(
                     .await
                 }
                 EditCommentKind::Inline => {
-                    let target = review_write::InlineTarget::new(
-                        target.number,
-                        target.id,
-                        target.commit,
-                        target.json,
-                    );
+                    let target = target.try_into()?;
                     review_write::run(
                         cli_hostname,
                         cli_repo,

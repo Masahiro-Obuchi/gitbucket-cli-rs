@@ -1,5 +1,5 @@
 //! CLI input/authentication and Git adapter composition for review mutations.
-use super::PrCommentArgs;
+use super::{EditCommentKind, EditTargetArgs, PrCommentArgs, ReviewTargetArgs};
 use crate::application::{pull_request::load_saved_pull_request, review_write::Writer};
 use crate::cli::common::{create_web_session, RepoContext};
 use crate::domain::{pull_request::CommitId, review_write::*};
@@ -22,15 +22,51 @@ pub(super) struct InlineTarget {
     json: bool,
 }
 
-impl InlineTarget {
-    // Called after the CLI has checked --kind inline and --web.
-    pub(super) fn new(number: u64, id: u64, commit: Option<String>, json: bool) -> Self {
-        Self {
+impl TryFrom<ReviewTargetArgs> for InlineTarget {
+    type Error = crate::error::GbError;
+
+    fn try_from(target: ReviewTargetArgs) -> Result<Self> {
+        if target.kind != "inline" || !target.web {
+            return Err(invalid(
+                "Inline operations require --kind inline and --web.",
+            ));
+        }
+        let ReviewTargetArgs {
             number,
             id,
             commit,
             json,
+            ..
+        } = target;
+        Ok(Self {
+            number,
+            id,
+            commit,
+            json,
+        })
+    }
+}
+
+impl TryFrom<EditTargetArgs> for InlineTarget {
+    type Error = crate::error::GbError;
+
+    fn try_from(target: EditTargetArgs) -> Result<Self> {
+        if target.kind != EditCommentKind::Inline || !target.web {
+            return Err(invalid("Inline edits require --kind inline and --web."));
         }
+        let EditTargetArgs {
+            number,
+            id,
+            commit,
+            json,
+            ..
+        } = target;
+        Ok(Self {
+            number,
+            id,
+            commit,
+            json,
+        })
     }
 }
 
@@ -333,7 +369,7 @@ pub(super) async fn reconcile(
 #[cfg(test)]
 mod tests {
     use super::InlineTarget;
-    use crate::cli::pr::ReviewTargetArgs;
+    use crate::cli::pr::{EditCommentKind, EditTargetArgs, ReviewTargetArgs};
 
     #[test]
     fn inline_conversion_checks_kind_and_web_even_without_clap() {
@@ -350,12 +386,30 @@ mod tests {
                 web,
                 json: false,
             };
+            let edit = EditTargetArgs {
+                number: 7,
+                id: 3,
+                web,
+                json: true,
+                commit: Some("head".into()),
+                kind: if kind == "inline" {
+                    EditCommentKind::Inline
+                } else {
+                    EditCommentKind::Discussion
+                },
+            };
+            let edited = InlineTarget::try_from(edit);
             let result = InlineTarget::try_from(target);
             if valid {
+                let edit = edited.unwrap();
+                assert_eq!((edit.number, edit.id), (7, 3));
+                assert_eq!(edit.commit.as_deref(), Some("head"));
+                assert!(edit.json);
                 let inline = result.unwrap();
                 assert_eq!(inline.number, 1);
                 assert_eq!(inline.id, 2);
             } else {
+                assert!(edited.is_err());
                 assert!(result.is_err());
             }
         }
