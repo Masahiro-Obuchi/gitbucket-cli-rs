@@ -66,21 +66,25 @@ impl GitBucketWebSession {
             .await?;
         let status = result.response.status();
         let signin = result.response.url().path().ends_with("/signin");
-        let body =
-            crate::api::transport::read(result.response, &result.context, &self.secrets).await?;
+        let submission_error = |source| {
+            if result.redirected {
+                GbError::Unverified {
+                    source: Box::new(source),
+                }
+            } else {
+                source
+            }
+        };
+        let body = crate::api::transport::read(result.response, &result.context, &self.secrets)
+            .await
+            .map_err(submission_error)?;
         if !status.is_success() || signin {
             let source = if signin || matches!(status.as_u16(), 401 | 403) {
                 GbError::Auth("Web session rejected the review write.".into())
             } else {
                 crate::api::transport::status_error(&result.context, &body, &self.secrets)
             };
-            return Err(if result.redirected {
-                GbError::Unverified {
-                    source: Box::new(source),
-                }
-            } else {
-                source
-            });
+            return Err(submission_error(source));
         }
         String::from_utf8(body).map_err(|_| {
             invalid("Review write returned non-UTF-8 data; inspect the target before retrying.")
@@ -132,7 +136,8 @@ impl GitBucketWebSession {
             &format!("/{owner}/{repo}/commit_comments/edit/{id}"),
             vec![("content", body.into())],
         )
-        .await?;
+        .await
+        .map_err(GbError::direct_edit_error)?;
         Ok(())
     }
     pub(crate) async fn delete_inline(&self, owner: &str, repo: &str, id: u64) -> Result<()> {

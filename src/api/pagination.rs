@@ -6,11 +6,12 @@ use serde::de::DeserializeOwned;
 use url::Url;
 
 use super::client::ApiClient;
-use crate::error::{GbError, Result};
+use crate::error::{discussion_cause, GbError, Result};
 
 pub(crate) enum Collection {
     IssuesOrPulls,
     Comments,
+    CommentsForEdit { target: u64 },
 }
 
 pub(crate) trait Item {
@@ -90,6 +91,13 @@ impl ApiClient {
                 if let std::collections::btree_map::Entry::Vacant(entry) = items.entry(item.id()) {
                     entry.insert(item);
                     added += 1;
+                } else if matches!(contract, Collection::CommentsForEdit { target } if target == item.id())
+                {
+                    // Listing tolerates overlapping pages. Editing needs a unique target.
+                    return Err(incomplete(
+                        discussion_cause::AMBIGUOUS,
+                        "The selected discussion ID appeared more than once.",
+                    ));
                 }
             }
             let (link, pagination_metadata) = next_link(&headers)?;

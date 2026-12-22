@@ -146,6 +146,41 @@ pub(super) async fn run(
     profile: &Option<String>,
     request: Request,
 ) -> Result<()> {
+    let (json, number, action) = (request.json, request.number, request.action);
+    let result = execute(host, repo, profile, request).await.map_err(|err| {
+        if action == Action::Edit && err.edit_phase().is_none() {
+            err.edit_preflight()
+        } else {
+            err
+        }
+    })?;
+    if json {
+        crate::output::print_json(&result)?;
+    } else {
+        println!(
+            "✓ {} {} on PR #{}{}",
+            result.action,
+            result.identity,
+            number,
+            if result.reused {
+                " (existing confirmed result)"
+            } else {
+                ""
+            }
+        );
+        if let Some(row) = &result.review {
+            println!("URL: {}", row.html_url);
+        }
+    }
+    Ok(())
+}
+
+async fn execute(
+    host: &Option<String>,
+    repo: &Option<String>,
+    profile: &Option<String>,
+    request: Request,
+) -> Result<crate::application::review_write::WriteResult> {
     let input = crate::cli::input::body(request.body, request.body_file, request.editor).await?;
     let editor = input.is_editor();
     let mut body = if request.action == Action::Delete || editor {
@@ -273,7 +308,7 @@ pub(super) async fn run(
         body = Some(normalized_body(&text)?);
     }
 
-    let result = match request.action {
+    match request.action {
         Action::Create | Action::Reply => {
             writer
                 .create(
@@ -288,7 +323,7 @@ pub(super) async fn run(
                         request.receipt_out.as_deref(),
                     ),
                 )
-                .await?
+                .await
         }
         Action::Edit | Action::Delete => {
             writer
@@ -297,29 +332,9 @@ pub(super) async fn run(
                     &position,
                     body.as_deref(),
                 )
-                .await?
-        }
-    };
-
-    if request.json {
-        crate::output::print_json(&result)?;
-    } else {
-        println!(
-            "✓ {} {} on PR #{}{}",
-            result.action,
-            result.identity,
-            request.number,
-            if result.reused {
-                " (existing confirmed result)"
-            } else {
-                ""
-            }
-        );
-        if let Some(row) = &result.review {
-            println!("URL: {}", row.html_url);
+                .await
         }
     }
-    Ok(())
 }
 
 pub(super) async fn reconcile(

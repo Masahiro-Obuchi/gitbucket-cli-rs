@@ -1,7 +1,44 @@
 use thiserror::Error;
 
+pub(crate) mod discussion_cause {
+    pub const NOT_FOUND: &str = "discussion_comment_not_found";
+    pub const AMBIGUOUS: &str = "discussion_comment_ambiguous";
+    pub const AUTHOR_UNVERIFIED: &str = "discussion_author_unverified";
+    pub const CHANGED: &str = "discussion_comment_changed";
+}
+
+/// Phase of a failed edit by comment ID. Only the target mutation counts,
+/// not session creation, local Git fetches, or printing the final result.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditPhase {
+    Preflight,
+    Submission,
+    Verification,
+}
+
+impl EditPhase {
+    fn outcome(self) -> &'static str {
+        match self {
+            Self::Preflight => "not_attempted",
+            Self::Submission => "failed",
+            Self::Verification => "unverified",
+        }
+    }
+}
+
 #[derive(Error, Debug)]
 pub enum GbError {
+    #[error("{source}")]
+    CommentEdit {
+        phase: EditPhase,
+        source: Box<GbError>,
+    },
+    #[error("{message}")]
+    Discussion {
+        cause: &'static str,
+        message: String,
+    },
     #[error("Editor failed: {message}")]
     Editor {
         cause: &'static str,
@@ -117,12 +154,66 @@ pub enum GbError {
 }
 
 impl GbError {
-    pub fn child_exit_code(&self) -> Option<i32> {
+    pub fn edit_error(self, phase: EditPhase) -> Self {
+        Self::CommentEdit {
+            phase,
+            source: Box::new(self),
+        }
+    }
+
+    pub fn edit_preflight(self) -> Self {
+        self.edit_error(EditPhase::Preflight)
+    }
+
+    pub fn edit_phase(&self) -> Option<EditPhase> {
         match self {
-            Self::Pager { status } | Self::Editor { status, .. } => *status,
-            Self::Context { source, .. }
+            Self::CommentEdit { phase, .. } => Some(*phase),
+            Self::Context { source, .. } => source.edit_phase(),
+            _ => None,
+        }
+    }
+
+    fn edit_rejection_status(status: u16) -> bool {
+        matches!(status, 400 | 401 | 403 | 404 | 405 | 413 | 415 | 422)
+    }
+
+    /// Only for the edit request itself. Never unwrap redirected or readback errors.
+    pub(crate) fn direct_edit_error(self) -> Self {
+        match self {
+            Self::Request {
+                phase: "body",
+                mutating: true,
+                status: Some(status),
+                operation,
+                ..
+            } if Self::edit_rejection_status(status) => Self::Api {
+                status,
+                message: format!("{operation}: edit rejected; response body unavailable"),
+            },
+            other => other,
+        }
+    }
+
+    pub fn is_edit_rejection(&self) -> bool {
+        matches!(self, Self::Auth(_))
+            || matches!(self, Self::Api { status, .. } if Self::edit_rejection_status(*status))
+    }
+
+    // Operation and Unverified own progress and outcome, but the underlying
+    // error supplies the exit code, cause and HTTP status.
+    fn diagnostic_source(&self) -> &Self {
+        match self {
+            Self::CommentEdit { source, .. }
+            | Self::Context { source, .. }
             | Self::Operation { source, .. }
-            | Self::Unverified { source } => source.child_exit_code(),
+            | Self::Unverified { source } => source.diagnostic_source(),
+            _ => self,
+        }
+    }
+
+    pub fn child_exit_code(&self) -> Option<i32> {
+        match self.diagnostic_source() {
+            Self::Pager { status } | Self::Editor { status, .. } => *status,
             _ => None,
         }
     }
@@ -137,7 +228,6 @@ impl GbError {
             GbError::ReviewWrite { .. } => "review_write_unavailable",
             GbError::ReviewUnavailable { .. } => "review_comments_unavailable",
             GbError::Pagination { .. } => "pagination_incomplete",
-            GbError::Context { source, .. } => source.code(),
             GbError::Git {
                 reason: "timed out",
                 ..
@@ -148,8 +238,11 @@ impl GbError {
             } => "cancelled",
             GbError::Git { .. } => "io_error",
             GbError::Cancelled => "cancelled",
-            GbError::Request { source, .. } => source.code(),
-            GbError::Operation { source, .. } | GbError::Unverified { source } => source.code(),
+            GbError::Request { source, .. }
+            | GbError::Operation { source, .. }
+            | GbError::Unverified { source }
+            | GbError::CommentEdit { source, .. }
+            | GbError::Context { source, .. } => source.code(),
             GbError::Auth(_) => "auth_error",
             GbError::Api { .. } => "api_error",
             GbError::Config(_) => "config_error",
@@ -163,13 +256,13 @@ impl GbError {
             GbError::TomlDe(_) => "toml_deserialization_error",
             GbError::UrlParse(_) => "url_parse_error",
             GbError::Dialoguer(_) => "prompt_error",
-            GbError::Other(_) => "error",
+            GbError::Discussion { .. } | GbError::Other(_) => "error",
         }
     }
 
     pub fn cause_code(&self) -> Option<&'static str> {
-        match self {
-            GbError::Editor { cause, .. } => Some(cause),
+        match self.diagnostic_source() {
+            GbError::Discussion { cause, .. } | GbError::Editor { cause, .. } => Some(cause),
             GbError::MergeCheck { cause, .. } => Some(cause),
             GbError::InputRequired => Some("interactive_input_disabled"),
             GbError::CredentialStore { cause, .. } => Some(cause),
@@ -177,7 +270,6 @@ impl GbError {
             GbError::ReviewWrite { cause, .. } => Some(cause),
             GbError::ReviewUnavailable { cause, .. } => Some(cause),
             GbError::Pagination { cause, .. } => Some(cause),
-            GbError::Context { source, .. } => source.cause_code(),
             GbError::Cancelled => Some("cancelled"),
             GbError::Git {
                 reason: "timed out",
@@ -195,19 +287,14 @@ impl GbError {
                 _ if *phase == "body" => "body_read_failed",
                 _ => "request_failed",
             }),
-            GbError::Operation { source, .. } | GbError::Unverified { source } => {
-                source.cause_code()
-            }
             GbError::DiffUnavailable { cause, .. } => Some(cause),
             _ => None,
         }
     }
 
     pub fn status(&self) -> Option<u16> {
-        match self {
-            GbError::Context { source, .. } => source.status(),
+        match self.diagnostic_source() {
             GbError::Request { status, .. } => *status,
-            GbError::Operation { source, .. } | GbError::Unverified { source } => source.status(),
             GbError::Api { status, .. } => Some(*status),
             _ => None,
         }
@@ -215,7 +302,7 @@ impl GbError {
 
     pub fn operations(&self) -> Option<&[crate::operation::Operation]> {
         match self {
-            Self::Context { source, .. } => source.operations(),
+            Self::CommentEdit { source, .. } | Self::Context { source, .. } => source.operations(),
             Self::Operation { operations, .. } => Some(operations),
             _ => None,
         }
@@ -223,6 +310,7 @@ impl GbError {
 
     pub fn outcome(&self) -> Option<&'static str> {
         match self {
+            Self::CommentEdit { phase, .. } => Some(phase.outcome()),
             Self::Context { source, .. } => source.outcome(),
             Self::Request { mutating: true, .. } | Self::Unverified { .. } => Some("unverified"),
             Self::Git {
@@ -246,3 +334,49 @@ impl GbError {
 }
 
 pub type Result<T> = std::result::Result<T, GbError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::operation::{Progress, Route};
+
+    #[test]
+    fn redirected_failure_keeps_status_without_becoming_a_direct_rejection() {
+        let mut progress = Progress::default();
+        progress.plan("edit", Route::Web);
+        let error = progress.error(GbError::Unverified {
+            source: Box::new(GbError::Api {
+                status: 403,
+                message: "redirected".into(),
+            }),
+        });
+        assert_eq!(error.status(), Some(403));
+        assert_eq!(error.outcome(), Some("unverified"));
+        assert_eq!(error.operations().unwrap()[0].operation, "edit");
+        assert!(!error.is_edit_rejection());
+    }
+
+    #[test]
+    fn edit_and_context_preserve_nested_operation_diagnostics() {
+        let mut progress = Progress::default();
+        progress.plan("edit", Route::Web);
+        let error = GbError::Context {
+            context: "input".into(),
+            source: Box::new(
+                progress
+                    .error(GbError::Editor {
+                        cause: "nonzero_exit",
+                        status: Some(7),
+                        message: "editor exited".into(),
+                    })
+                    .edit_preflight(),
+            ),
+        };
+        assert_eq!(error.code(), "editor_failed");
+        assert_eq!(error.cause_code(), Some("nonzero_exit"));
+        assert_eq!(error.child_exit_code(), Some(7));
+        assert_eq!(error.operations().unwrap()[0].operation, "edit");
+        assert_eq!(error.outcome(), Some("not_attempted"));
+        assert!(matches!(error.edit_phase(), Some(EditPhase::Preflight)));
+    }
+}

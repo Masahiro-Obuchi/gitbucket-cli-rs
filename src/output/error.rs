@@ -11,6 +11,8 @@ struct ErrorOutput {
 #[derive(Serialize)]
 struct ErrorBody {
     #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<error::EditPhase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     child_exit_code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<&'static str>,
@@ -57,6 +59,7 @@ fn runtime_error(error: &error::GbError, secrets: &api::transport::Secrets) -> E
             .collect()
     });
     ErrorBody {
+        phase: error.edit_phase(),
         child_exit_code: error.child_exit_code(),
         outcome: error.outcome(),
         operations,
@@ -92,6 +95,7 @@ pub(crate) fn argument_error(kind: &str, cause: &'static str) {
         outcome: None,
         operations: None,
         status: None,
+        phase: None,
         child_exit_code: None,
     });
 }

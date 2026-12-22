@@ -388,7 +388,21 @@ impl Writer<'_> {
                         })
                 },
             )
-            .await?;
+            .await
+            .map_err(|err| {
+                if body.is_none() {
+                    return err;
+                }
+                use crate::{error::EditPhase, operation::Status};
+                // Only the mutation step can establish rejection, never a later GET.
+                let phase = match progress.status(step) {
+                    Status::Failed => EditPhase::Submission,
+                    Status::Unverified => EditPhase::Verification,
+                    Status::NotAttempted => EditPhase::Preflight,
+                    Status::Succeeded => return err,
+                };
+                err.edit_error(phase)
+            })?;
         Ok(WriteResult {
             status: "succeeded",
             action,
@@ -420,12 +434,13 @@ impl Writer<'_> {
         };
         match result {
             Ok(()) => Ok(None),
+            Err(error) if error.is_edit_rejection() => Err(error),
+            // Preserve the existing delete policy for other client errors.
             Err(
-                error @ (GbError::Api {
+                error @ GbError::Api {
                     status: 400..=499, ..
-                }
-                | GbError::Auth(_)),
-            ) => Err(error),
+                },
+            ) if body.is_none() => Err(error),
             Err(error) => Ok(Some(error)),
         }
     }
