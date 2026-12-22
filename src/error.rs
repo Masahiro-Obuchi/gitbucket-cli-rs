@@ -199,13 +199,14 @@ impl GbError {
             || matches!(self, Self::Api { status, .. } if Self::edit_rejection_status(*status))
     }
 
-    // Context and edit phase add metadata but preserve the underlying diagnostics.
-    // Keep Operation intact here because it owns the operation list.
+    // Operation and Unverified own progress and outcome, but the underlying
+    // error supplies the exit code, cause and HTTP status.
     fn diagnostic_source(&self) -> &Self {
         match self {
-            Self::CommentEdit { source, .. } | Self::Context { source, .. } => {
-                source.diagnostic_source()
-            }
+            Self::CommentEdit { source, .. }
+            | Self::Context { source, .. }
+            | Self::Operation { source, .. }
+            | Self::Unverified { source } => source.diagnostic_source(),
             _ => self,
         }
     }
@@ -213,9 +214,6 @@ impl GbError {
     pub fn child_exit_code(&self) -> Option<i32> {
         match self.diagnostic_source() {
             Self::Pager { status } | Self::Editor { status, .. } => *status,
-            Self::Operation { source, .. } | Self::Unverified { source } => {
-                source.child_exit_code()
-            }
             _ => None,
         }
     }
@@ -289,9 +287,6 @@ impl GbError {
                 _ if *phase == "body" => "body_read_failed",
                 _ => "request_failed",
             }),
-            GbError::Operation { source, .. } | GbError::Unverified { source } => {
-                source.cause_code()
-            }
             GbError::DiffUnavailable { cause, .. } => Some(cause),
             _ => None,
         }
@@ -300,14 +295,14 @@ impl GbError {
     pub fn status(&self) -> Option<u16> {
         match self.diagnostic_source() {
             GbError::Request { status, .. } => *status,
-            GbError::Operation { source, .. } | GbError::Unverified { source } => source.status(),
             GbError::Api { status, .. } => Some(*status),
             _ => None,
         }
     }
 
     pub fn operations(&self) -> Option<&[crate::operation::Operation]> {
-        match self.diagnostic_source() {
+        match self {
+            Self::CommentEdit { source, .. } | Self::Context { source, .. } => source.operations(),
             Self::Operation { operations, .. } => Some(operations),
             _ => None,
         }
@@ -344,6 +339,22 @@ pub type Result<T> = std::result::Result<T, GbError>;
 mod tests {
     use super::*;
     use crate::operation::{Progress, Route};
+
+    #[test]
+    fn redirected_failure_keeps_status_without_becoming_a_direct_rejection() {
+        let mut progress = Progress::default();
+        progress.plan("edit", Route::Web);
+        let error = progress.error(GbError::Unverified {
+            source: Box::new(GbError::Api {
+                status: 403,
+                message: "redirected".into(),
+            }),
+        });
+        assert_eq!(error.status(), Some(403));
+        assert_eq!(error.outcome(), Some("unverified"));
+        assert_eq!(error.operations().unwrap()[0].operation, "edit");
+        assert!(!error.is_edit_rejection());
+    }
 
     #[test]
     fn edit_and_context_preserve_nested_operation_diagnostics() {
