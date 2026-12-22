@@ -7,12 +7,16 @@ The examples use POSIX shell syntax. Substitute the confirmed instance URL, repo
 Check credential scope before the online probe. Use the same host, repository, profile, and credential environment for the operation and its readback.
 
 ```sh
+gb_bin=$(command -v gb)
+"${gb_bin:?}" --version
+"${gb_bin:?}" --json-errors auth status --help
+
 host='https://bucket.example/gitbucket'
 repo='alice/project'
 profile='work'
 
 gb_target() {
-    gb -H "${host:?}" -R "${repo:?}" --profile "${profile:?}" --json-errors "$@"
+    "${gb_bin:?}" -H "${host:?}" -R "${repo:?}" --profile "${profile:?}" --json-errors "$@"
 }
 
 gb_target auth status --json
@@ -20,7 +24,7 @@ gb_target issue view 7 --json --no-pager
 gb_target pr view 42 --json --no-pager
 ```
 
-Run the examples in the same shell and keep these values fixed through readback. If the shell changes, restore the function and verify the target and actor again.
+Verify that `gb_bin` is an absolute path to the expected executable. Stop on failed checks. Run the examples in the same shell and keep these values fixed through readback. If the shell changes, restore the function and verify the target and actor again.
 
 If the requested profile is unclear, `gb config list --json` can show saved defaults without printing credentials. It lists the full inventory. Report the entries relevant to the requested target.
 
@@ -101,11 +105,40 @@ Both saved commits are checked before submission. A GitBucket server without ato
 
 To edit or reply, use the ID from a current, visible inline record with `--kind inline`. An edit changes that record in every view where it appears. A reply adds a comment to the current position group without a stored parent ID. Ask before converting a requested inline comment into a general discussion comment.
 
+## Reply or edit by ID
+
+Choose one authorized operation. For an inline reply, check that the PR is open and unmerged. Use the same clone and credentials throughout.
+
+```sh
+gb_target pr comment reply --help
+gb_target pr comment list 42 --kind all --json --no-pager
+gb_target pr fetch 42 --json
+```
+
+Check review coverage. Select `inline_id` from `review_comments[].identity.id` with `identity.kind=inline`. Check that `position.outdated` is false, a file and line are present and `position.commit_id` matches the fetched `head_commit_id`. Set `reviewed_head` to that full ID. Stop if the comparison changed. A visible comment may have moved after a push. Inspect the saved diff if the displayed side or line cannot be verified.
+
+Choose a distinct stable `request_id` for this reply and a new private `receipt_path`. Do not copy `--file`, `--line`, `--side` or `--base-commit` from the creation example. Keep the exact submitted body for readback.
+
+```sh
+gb_target pr comment reply 42 --kind inline --id "${inline_id:?}" \
+  --commit "${reviewed_head:?}" --web --body-file reply.md \
+  --request-id "${request_id:?}" --receipt-out "${receipt_path:?}" --json
+```
+
+For an edit to your own ordinary discussion comment, instead select `discussion_id` from `comments[].id` after checking discussion coverage and the REST author.
+
+```sh
+gb_target pr comment edit 42 --kind discussion --id "${discussion_id:?}" \
+  --body-file update.md --json
+```
+
+If the edit result is unclear, read back that same ID, author and body. For a reply, a group mismatch can occur after a successful POST. Avoid reposting. Reconcile using the original reply body (`reply.md` in this example) and its matching receipt. Report unresolved outcomes without including credentials or private comment text.
+
 ## Reconcile an uncertain write
 
 - **Issue or PR edit.** Read the same target again and compare the specific requested fields. For a partial result, identify each confirmed, failed, or unverified step before considering another mutation.
 - **Ordinary comment.** Capture the existing comment IDs before posting when you need to reconcile an uncertain result. For readback, use `gb_target issue view NUMBER --comments --json --no-pager` (`comment_details`) or `gb_target pr comment list NUMBER --kind discussion --json --no-pager` (`comments`). Look for a new ID with the verified author and submitted body. An older match, ambiguous readback, or incomplete list leaves the outcome unresolved. Use `--edit-last` only when the intended target is the authenticated actor's latest ordinary comment.
-- **Inline create or reply.** Use `gb_target pr comment reconcile 42 --receipt "${receipt_path:?}" --body-file review.md --json` for GET-only verification. Use the original target, trusted handoff receipt and original UTF-8 body. The receiving agent needs authorized REST access and an existing session for the same Web actor via `GB_WEB_COOKIE`. Never put credentials in the handoff. Without these inputs, inspect the conversation read-only and report uncertainty. Repeating create or reply can post again.
+- **Inline create or reply.** Use `gb_target pr comment reconcile 42 --receipt "${receipt_path:?}" --body-file "${original_body_file:?}" --json` for GET-only verification. Set `original_body_file` to the file used for that exact submission. Use the original target, trusted handoff receipt and original UTF-8 body. The receiving agent needs authorized REST access and an existing session for the same Web actor via `GB_WEB_COOKIE`. Never put credentials in the handoff. Without these inputs, inspect the conversation read-only and report uncertainty. Repeating create or reply can post again.
 - **PR creation.** Use `gb_target pr list --state open --json --no-pager` on the same repository and compare the canonical head repository and both originally resolved branch refs. A failed or incomplete list cannot rule out a matching PR.
 
 ## PR labels and webhooks

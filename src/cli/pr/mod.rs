@@ -251,6 +251,9 @@ pub struct PrCommentArgs {
 #[derive(Subcommand)]
 pub enum PrCommentCommand {
     /// Edit your own discussion or current inline comment
+    #[command(
+        after_long_help = "For discussion use comments[].id without --web. For inline use review_comments[].identity.id with --web. Read back the same ID if the outcome is uncertain.\n\nExample:\n  gb pr comment edit 42 --kind discussion --id 123 --body-file update.md --json"
+    )]
     Edit {
         #[command(flatten)]
         target: CheckedEditTarget,
@@ -265,6 +268,9 @@ pub enum PrCommentCommand {
         editor: bool,
     },
     /// Reply in an inline position group
+    #[command(
+        after_long_help = "Use a current inline ID in an open PR. The saved diff determines the line. If the result is uncertain, inspect the PR before posting again.\n\nExample:\n  gb pr comment reply 42 --kind inline --id 123 --web --body-file reply.md --json"
+    )]
     Reply {
         #[command(flatten)]
         target: ReviewTargetArgs,

@@ -5,7 +5,7 @@ description: Use the gb CLI to inspect or carry out authorized work on GitBucket
 
 # GitBucket CLI
 
-Use `gb` for a confirmed GitBucket target. Use `gb <command> -h` to check supported options. If `gb` is unavailable, use the project's installation instructions when installation is in scope. Otherwise report the missing prerequisite.
+Use `gb` for a confirmed GitBucket target. At the start of the task, resolve the executable with `command -v gb` or PowerShell `Get-Command gb`, check `gb --version`, and check the exact subcommand with `--help`. Repeat when switching environments. Use the same verified binary for reads, writes and recovery. If an older CLI treats `reply` as a PR number or rejects `--json-errors`, stop and report the version mismatch. Do not silently substitute an ordinary comment or switch installations. If `gb` is unavailable, use the project's installation instructions when installation is in scope. Otherwise report the missing prerequisite.
 
 ## Resolve the target and actor
 
@@ -26,6 +26,10 @@ Use the dedicated `gb` command when it covers the requested operation. In automa
 3. Report `unavailable` with its `reason` and `not_requested` as unchecked. Neither means zero. The GitBucket 4.44.0 Web reader cannot establish full review history or formal review decisions.
 4. Before editing, match the PR, author and record type. Discussion uses `comments[].id`, inline uses `review_comments[].identity.id` with kind `inline`. IDs can overlap. Clarify ambiguous targets before writing.
 
+### Reply or edit by ID
+
+Use the [reply and edit patterns](references/command-patterns.md#reply-or-edit-by-id). Confirm an open, unmerged PR for replies. Use the current inline ID, `--kind inline` and `--web`. The CLI checks the displayed position against the saved Git diff. A deleted line can legitimately have only an old line number. Never flip sides, move to a different line or create a standalone comment to bypass a rejection. For a discussion edit use `--kind discussion` and the discussion ID without Web or commit options.
+
 ### Other REST operations
 
 Use `gb api` for a specific REST operation that the dedicated commands do not express. Set the HTTP method explicitly when sending JSON, since `--input` defaults to POST. Keep the endpoint within the selected instance's API base.
@@ -40,6 +44,8 @@ Use `gb api` for a specific REST operation that the dedicated commands do not ex
 ## Interpret failures and retries
 
 Check the exit status first. With `--json-errors`, argument errors exit 2 and runtime errors exit 1. Read the error object on stderr for `code`, `cause`, `status`, and any `outcome` or `operations`. A nonzero exit can still have useful stdout, such as the auth status record after a failed probe. A failed or incomplete collection read cannot establish that a record is absent.
+
+For edits by ID, use `error.phase` and `error.outcome` when present. `not_attempted` means this run stopped before the edit. `failed` means the edit was rejected. An absent outcome does not establish that nothing was sent. For a position error capture the optional `error.reason` and check for an unverified submission before deciding what happened.
 
 For a timeout, disconnect, cancellation, or failed verification after a write, use readback before deciding whether to retry. An `unverified` outcome means the write might have taken effect. In a multi-step operation, preserve confirmed changes and reconcile only the steps still in doubt. Report the unresolved state when readback cannot determine what happened.
 

@@ -18,6 +18,8 @@ Or install with Cargo:
 cargo install gitbucket-cli --locked
 ```
 
+Check which executable your shell uses with `command -v gb` (PowerShell: `Get-Command gb`), then run `gb --version`. An earlier installation on `PATH` can hide a newer build.
+
 See [building from source](docs/maintainers/testing.md#build-from-source) for a checkout of this repository.
 
 ## Quick Start
