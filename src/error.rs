@@ -182,6 +182,7 @@ impl GbError {
             GbError::CredentialStore { cause, .. } => Some(cause),
             GbError::Pager { .. } => Some("nonzero_exit"),
             GbError::ReviewWrite { cause, .. } => Some(cause),
+            GbError::ReviewPosition { .. } => Some("invalid_write_target"),
             GbError::ReviewUnavailable { cause, .. } => Some(cause),
             GbError::Pagination { cause, .. } => Some(cause),
             GbError::Context { source, .. } => source.cause_code(),
@@ -205,7 +206,6 @@ impl GbError {
             GbError::Operation { source, .. } | GbError::Unverified { source } => {
                 source.cause_code()
             }
-            GbError::ReviewPosition { .. } => Some("invalid_write_target"),
             GbError::DiffUnavailable { cause, .. } => Some(cause),
             _ => None,
         }

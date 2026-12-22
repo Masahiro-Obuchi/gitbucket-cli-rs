@@ -14,20 +14,23 @@ fn before_reply(base: &str, head: &str, conversation: &str) -> Vec<ScriptedRespo
 fn replies_explain_unusable_display_positions_without_posting() {
     let (env, base, head) = fixture();
     let visible = page(true, "bob");
-    for (line, reason) in [
-        ("oldline=\"1\"", "line_not_in_diff"),
-        ("oldline=\"1\" newline=\"1\"", "display_position_mismatch"),
-        ("", "file_level_position"),
-        ("missing file", "file_not_in_diff"),
-        ("outdated", "outdated_position"),
+    let with_lines = |attributes: &str| visible.replace("newline=\"1\"", attributes);
+    for (conversation, reason) in [
+        (with_lines("oldline=\"1\""), "line_not_in_diff"),
+        (
+            with_lines("oldline=\"1\" newline=\"1\""),
+            "display_position_mismatch",
+        ),
+        (with_lines(""), "file_level_position"),
+        (
+            visible.replace("new file.txt", "absent.txt"),
+            "file_not_in_diff",
+        ),
+        (
+            visible.replace("commit-comment-box inline-comment", "commit-comment-box"),
+            "outdated_position",
+        ),
     ] {
-        let conversation = if line == "outdated" {
-            visible.replace("commit-comment-box inline-comment", "commit-comment-box")
-        } else if line == "missing file" {
-            visible.replace("new file.txt", "absent.txt")
-        } else {
-            visible.replace("newline=\"1\"", line)
-        };
         let (port, server) = spawn_scripted_server(before_reply(&base, &head, &conversation));
         let output = identified(&env, port, "reply");
         assert_failure(&output);
