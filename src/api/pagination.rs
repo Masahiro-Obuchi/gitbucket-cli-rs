@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use url::Url;
 
 use super::client::ApiClient;
-use crate::error::{GbError, Result};
+use crate::error::{discussion_cause, GbError, Result};
 
 pub(crate) enum Collection {
     IssuesOrPulls,
@@ -95,7 +95,7 @@ impl ApiClient {
                 {
                     // Listing tolerates overlapping pages. Editing needs a unique target.
                     return Err(incomplete(
-                        "discussion_comment_ambiguous",
+                        discussion_cause::AMBIGUOUS,
                         "The selected discussion ID appeared more than once.",
                     ));
                 }

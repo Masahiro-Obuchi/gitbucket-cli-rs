@@ -1,5 +1,12 @@
 use thiserror::Error;
 
+pub(crate) mod discussion_cause {
+    pub const NOT_FOUND: &str = "discussion_comment_not_found";
+    pub const AMBIGUOUS: &str = "discussion_comment_ambiguous";
+    pub const AUTHOR_UNVERIFIED: &str = "discussion_author_unverified";
+    pub const CHANGED: &str = "discussion_comment_changed";
+}
+
 /// Phase of a failed edit by comment ID. Only the target mutation counts,
 /// not session creation, local Git fetches, or printing the final result.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
@@ -177,13 +184,23 @@ impl GbError {
         )
     }
 
-    pub fn child_exit_code(&self) -> Option<i32> {
+    // Context and edit phase add metadata but preserve the underlying diagnostics.
+    // Keep Operation intact here because it owns the operation list.
+    fn diagnostic_source(&self) -> &Self {
         match self {
+            Self::CommentEdit { source, .. } | Self::Context { source, .. } => {
+                source.diagnostic_source()
+            }
+            _ => self,
+        }
+    }
+
+    pub fn child_exit_code(&self) -> Option<i32> {
+        match self.diagnostic_source() {
             Self::Pager { status } | Self::Editor { status, .. } => *status,
-            Self::CommentEdit { source, .. }
-            | Self::Context { source, .. }
-            | Self::Operation { source, .. }
-            | Self::Unverified { source } => source.child_exit_code(),
+            Self::Operation { source, .. } | Self::Unverified { source } => {
+                source.child_exit_code()
+            }
             _ => None,
         }
     }
@@ -198,7 +215,6 @@ impl GbError {
             GbError::ReviewWrite { .. } => "review_write_unavailable",
             GbError::ReviewUnavailable { .. } => "review_comments_unavailable",
             GbError::Pagination { .. } => "pagination_incomplete",
-            GbError::CommentEdit { source, .. } | GbError::Context { source, .. } => source.code(),
             GbError::Git {
                 reason: "timed out",
                 ..
@@ -209,8 +225,11 @@ impl GbError {
             } => "cancelled",
             GbError::Git { .. } => "io_error",
             GbError::Cancelled => "cancelled",
-            GbError::Request { source, .. } => source.code(),
-            GbError::Operation { source, .. } | GbError::Unverified { source } => source.code(),
+            GbError::Request { source, .. }
+            | GbError::Operation { source, .. }
+            | GbError::Unverified { source }
+            | GbError::CommentEdit { source, .. }
+            | GbError::Context { source, .. } => source.code(),
             GbError::Auth(_) => "auth_error",
             GbError::Api { .. } => "api_error",
             GbError::Config(_) => "config_error",
@@ -229,7 +248,7 @@ impl GbError {
     }
 
     pub fn cause_code(&self) -> Option<&'static str> {
-        match self {
+        match self.diagnostic_source() {
             GbError::Discussion { cause, .. } | GbError::Editor { cause, .. } => Some(cause),
             GbError::MergeCheck { cause, .. } => Some(cause),
             GbError::InputRequired => Some("interactive_input_disabled"),
@@ -238,9 +257,6 @@ impl GbError {
             GbError::ReviewWrite { cause, .. } => Some(cause),
             GbError::ReviewUnavailable { cause, .. } => Some(cause),
             GbError::Pagination { cause, .. } => Some(cause),
-            GbError::CommentEdit { source, .. } | GbError::Context { source, .. } => {
-                source.cause_code()
-            }
             GbError::Cancelled => Some("cancelled"),
             GbError::Git {
                 reason: "timed out",
@@ -267,10 +283,7 @@ impl GbError {
     }
 
     pub fn status(&self) -> Option<u16> {
-        match self {
-            GbError::CommentEdit { source, .. } | GbError::Context { source, .. } => {
-                source.status()
-            }
+        match self.diagnostic_source() {
             GbError::Request { status, .. } => *status,
             GbError::Operation { source, .. } | GbError::Unverified { source } => source.status(),
             GbError::Api { status, .. } => Some(*status),
@@ -279,8 +292,7 @@ impl GbError {
     }
 
     pub fn operations(&self) -> Option<&[crate::operation::Operation]> {
-        match self {
-            Self::CommentEdit { source, .. } | Self::Context { source, .. } => source.operations(),
+        match self.diagnostic_source() {
             Self::Operation { operations, .. } => Some(operations),
             _ => None,
         }
@@ -312,3 +324,33 @@ impl GbError {
 }
 
 pub type Result<T> = std::result::Result<T, GbError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::operation::{Progress, Route};
+
+    #[test]
+    fn edit_and_context_preserve_nested_operation_diagnostics() {
+        let mut progress = Progress::default();
+        progress.plan("edit", Route::Web);
+        let error = GbError::Context {
+            context: "input".into(),
+            source: Box::new(
+                progress
+                    .error(GbError::Editor {
+                        cause: "nonzero_exit",
+                        status: Some(7),
+                        message: "editor exited".into(),
+                    })
+                    .edit_preflight(),
+            ),
+        };
+        assert_eq!(error.code(), "editor_failed");
+        assert_eq!(error.cause_code(), Some("nonzero_exit"));
+        assert_eq!(error.child_exit_code(), Some(7));
+        assert_eq!(error.operations().unwrap()[0].operation, "edit");
+        assert_eq!(error.outcome(), Some("not_attempted"));
+        assert!(matches!(error.edit_phase(), Some(EditPhase::Preflight)));
+    }
+}

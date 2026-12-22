@@ -1,6 +1,6 @@
 use crate::cli::common::RepoContext;
 use crate::cli::issue_like::latest_comment_by_current_user;
-use crate::error::{EditPhase, GbError, Result};
+use crate::error::{discussion_cause, EditPhase, GbError, Result};
 use crate::models::comment::{Comment, CreateComment};
 use crate::output;
 
@@ -79,7 +79,7 @@ async fn discussion_body(ctx: &RepoContext, number: u64, id: u64, author: &str) 
         .discussion_for_edit(&ctx.owner, &ctx.repo, number, id)
         .await?
         .ok_or_else(|| GbError::Discussion {
-            cause: "discussion_comment_not_found",
+            cause: discussion_cause::NOT_FOUND,
             message: format!("Discussion comment {id} was not found on PR #{number}"),
         })?;
     if author.trim().is_empty()
@@ -89,7 +89,7 @@ async fn discussion_body(ctx: &RepoContext, number: u64, id: u64, author: &str) 
             .is_none_or(|user| user.login != author)
     {
         return Err(GbError::Discussion {
-            cause: "discussion_author_unverified",
+            cause: discussion_cause::AUTHOR_UNVERIFIED,
             message: format!("Cannot verify ownership of discussion comment {id}"),
         });
     }
@@ -117,7 +117,7 @@ pub(in crate::cli::pr) async fn edit_discussion(
         let needs_update = current != body;
         if needs_update && current != original {
             return Err(GbError::Discussion {
-                cause: "discussion_comment_changed",
+                cause: discussion_cause::CHANGED,
                 message: format!("Discussion comment {id} changed during editing"),
             });
         }
