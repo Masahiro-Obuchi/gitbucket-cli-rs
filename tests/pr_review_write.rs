@@ -954,6 +954,87 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
 }
 
 #[test]
+fn incomplete_edit_responses_distinguish_direct_rejection_from_uncertain_writes() {
+    const POST: &str = "/bucket/alice/project/commit_comments/edit/1";
+    let cut = |status| html("POST", POST, status, "partial").truncated();
+    let redirect =
+        || html("POST", POST, "303 See Other", "").with_header("location", "/bucket/result");
+    let redirected = || html("GET", "/bucket/result", "403 Forbidden", "denied").truncated();
+    let saved = || html("GET", EDIT, "200 OK", &edit_form(1, "new body"));
+    let old = || html("GET", EDIT, "200 OK", &edit_form(1, "old body"));
+    for (submission, readback, failure) in [
+        (vec![cut("403 Forbidden")], None, Some(("failed", 403))),
+        (
+            vec![cut("413 Content Too Large")],
+            None,
+            Some(("failed", 413)),
+        ),
+        (vec![cut("408 Request Timeout")], Some(saved()), None),
+        (vec![cut("502 Bad Gateway")], Some(saved()), None),
+        (
+            vec![cut("408 Request Timeout")],
+            Some(old()),
+            Some(("unverified", 408)),
+        ),
+        (
+            vec![cut("502 Bad Gateway")],
+            Some(old()),
+            Some(("unverified", 502)),
+        ),
+        (vec![redirect(), redirected()], Some(saved()), None),
+        (
+            vec![redirect(), redirected()],
+            Some(old()),
+            Some(("unverified", 403)),
+        ),
+        (
+            vec![html("POST", POST, "200 OK", "{}")],
+            Some(html("GET", EDIT, "403 Forbidden", "denied").truncated()),
+            Some(("unverified", 403)),
+        ),
+    ] {
+        let (env, base, head) = fixture();
+        let mut frames = vec![
+            get_pr(&base, &head),
+            get_pr(&base, &head),
+            html("POST", "/bucket/signin", "200 OK", "")
+                .with_header("set-cookie", "session=test; Path=/"),
+            html("GET", WEB, "200 OK", &page(true, "alice")),
+            old(),
+            get_pr(&base, &head),
+        ];
+        frames.extend(submission);
+        if let Some(body) = readback {
+            frames.extend([html("GET", WEB, "200 OK", &page(true, "alice")), body]);
+            if failure.is_none() {
+                frames.push(get_pr(&base, &head));
+            }
+        }
+        let (port, server) = spawn_scripted_server(with_verified_web_session(frames));
+        let output = identified(&env, port, "edit");
+        assert_eq!(posts(&server.join().unwrap()), 1);
+        if let Some((outcome, status)) = failure {
+            assert_failure(&output);
+            let record: Value = serde_json::from_slice(&output.stderr).unwrap();
+            let err = &record["error"];
+            assert_eq!(err["outcome"], outcome, "{record}");
+            assert_eq!(
+                err["phase"],
+                if outcome == "failed" {
+                    "submission"
+                } else {
+                    "verification"
+                }
+            );
+            assert_eq!(err["operations"][0]["status"], outcome, "{record}");
+            assert_eq!(err["status"], status, "{record}");
+        } else {
+            assert_success(&output);
+        }
+    }
+}
+
+#[test]
 fn editing_an_already_matching_body_is_read_only() {
     let (env, base, head) = fixture();
     let frames = with_verified_web_session(vec![

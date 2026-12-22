@@ -173,15 +173,30 @@ impl GbError {
         }
     }
 
+    fn edit_rejection_status(status: u16) -> bool {
+        matches!(status, 400 | 401 | 403 | 404 | 405 | 413 | 415 | 422)
+    }
+
+    /// Only for the edit request itself. Never unwrap redirected or readback errors.
+    pub(crate) fn direct_edit_error(self) -> Self {
+        match self {
+            Self::Request {
+                phase: "body",
+                mutating: true,
+                status: Some(status),
+                operation,
+                ..
+            } if Self::edit_rejection_status(status) => Self::Api {
+                status,
+                message: format!("{operation}: edit rejected; response body unavailable"),
+            },
+            other => other,
+        }
+    }
+
     pub fn is_edit_rejection(&self) -> bool {
-        matches!(
-            self,
-            Self::Auth(_)
-                | Self::Api {
-                    status: 400 | 401 | 403 | 404 | 405 | 413 | 415 | 422,
-                    ..
-                }
-        )
+        matches!(self, Self::Auth(_))
+            || matches!(self, Self::Api { status, .. } if Self::edit_rejection_status(*status))
     }
 
     // Context and edit phase add metadata but preserve the underlying diagnostics.

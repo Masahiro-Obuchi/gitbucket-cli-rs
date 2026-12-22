@@ -127,6 +127,7 @@ pub(in crate::cli::pr) async fn edit_discussion(
     .map_err(GbError::edit_preflight)?;
     if needs_update {
         // A lost response may still mean the edit was saved. Never replay the PATCH.
+        // The REST client never follows redirects.
         let update = ctx
             .client
             .update_issue_comment(
@@ -135,7 +136,8 @@ pub(in crate::cli::pr) async fn edit_discussion(
                 id,
                 &CreateComment { body: body.clone() },
             )
-            .await;
+            .await
+            .map_err(GbError::direct_edit_error);
         verify_discussion_edit(
             number,
             id,

@@ -471,6 +471,27 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
             rejected(code),
         ));
     }
+    for (code, status) in [(403, "403 Forbidden"), (413, "413 Content Too Large")] {
+        cases.push((
+            status,
+            vec![original(), original(), patch(status).truncated()],
+            rejected(code),
+        ));
+    }
+    for (code, status) in [(408, "408 Request Timeout"), (502, "502 Bad Gateway")] {
+        for (body, expected) in [(saved(), None), (original(), uncertain(Some(code)))] {
+            cases.push((
+                status,
+                vec![original(), original(), patch(status).truncated(), body],
+                expected,
+            ));
+        }
+    }
+    cases.push((
+        "truncated readback",
+        edit("200 OK", denied().truncated()),
+        uncertain(Some(403)),
+    ));
     for (case, responses, expected) in cases {
         let sent = responses.iter().any(|r| r.expected_request_line == PATCH);
         let env = GbTestEnv::new();

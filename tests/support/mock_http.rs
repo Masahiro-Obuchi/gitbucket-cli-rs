@@ -45,6 +45,13 @@ impl ScriptedResponse {
         }
     }
 
+    /// Close after a non-final chunk, before the terminating zero-length chunk.
+    pub fn truncated(mut self) -> Self {
+        assert!(!self.body.is_empty());
+        self.body = format!("{:x}\r\n{}\r\n", self.body.len(), self.body);
+        self.with_header("transfer-encoding", "chunked")
+    }
+
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.into(), value.into()));
         self
@@ -201,13 +208,14 @@ pub fn write_response(
         raw_headers.push_str("\r\n");
     }
 
-    let response = format!(
-        "HTTP/1.1 {}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}",
-        status_line,
-        raw_headers,
-        body.len(),
-        body
-    );
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"))
+    {
+        raw_headers.push_str(&format!("content-length: {}\r\n", body.len()));
+    }
+    let response =
+        format!("HTTP/1.1 {status_line}\r\n{raw_headers}connection: close\r\n\r\n{body}");
     stream.write_all(response.as_bytes()).unwrap();
 }
 
