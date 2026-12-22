@@ -8,6 +8,9 @@ use support::{
     },
 };
 
+#[path = "pr_review_write/positions.rs"]
+mod positions;
+
 const PR: &str = "/bucket/api/v3/repos/alice/project/pulls/1";
 const WEB: &str = "/bucket/alice/project/pull/1";
 const EDIT: &str = "/bucket/alice/project/commit_comments/_data/1?dataType=html";

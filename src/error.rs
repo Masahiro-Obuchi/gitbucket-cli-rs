@@ -66,6 +66,11 @@ pub enum GbError {
         cause: &'static str,
         message: String,
     },
+    #[error("Inline review write unavailable: {message}")]
+    ReviewPosition {
+        reason: crate::domain::review_write::PositionReason,
+        message: String,
+    },
     #[error("Review comments unavailable: {message}")]
     ReviewUnavailable {
         cause: &'static str,
@@ -225,7 +230,9 @@ impl GbError {
             GbError::WebPasswordRequired => "web_password_required",
             GbError::CredentialStore { .. } => "credential_store_error",
             GbError::Pager { .. } => "pager_failed",
-            GbError::ReviewWrite { .. } => "review_write_unavailable",
+            GbError::ReviewWrite { .. } | GbError::ReviewPosition { .. } => {
+                "review_write_unavailable"
+            }
             GbError::ReviewUnavailable { .. } => "review_comments_unavailable",
             GbError::Pagination { .. } => "pagination_incomplete",
             GbError::Git {
@@ -268,6 +275,7 @@ impl GbError {
             GbError::CredentialStore { cause, .. } => Some(cause),
             GbError::Pager { .. } => Some("nonzero_exit"),
             GbError::ReviewWrite { cause, .. } => Some(cause),
+            GbError::ReviewPosition { .. } => Some("invalid_write_target"),
             GbError::ReviewUnavailable { cause, .. } => Some(cause),
             GbError::Pagination { cause, .. } => Some(cause),
             GbError::Cancelled => Some("cancelled"),
@@ -298,6 +306,18 @@ impl GbError {
             GbError::Api { status, .. } => Some(*status),
             _ => None,
         }
+    }
+
+    /// Preserve the specific position diagnostic through contextual wrappers.
+    pub fn position_reason(&self) -> Option<crate::domain::review_write::PositionReason> {
+        if let Self::ReviewPosition { reason, .. } = self {
+            return Some(*reason);
+        }
+        let source = std::error::Error::source(self)?;
+        source
+            .downcast_ref::<Self>()
+            .or_else(|| source.downcast_ref::<Box<Self>>().map(Box::as_ref))?
+            .position_reason()
     }
 
     pub fn operations(&self) -> Option<&[crate::operation::Operation]> {

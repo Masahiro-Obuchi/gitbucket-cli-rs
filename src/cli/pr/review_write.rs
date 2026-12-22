@@ -269,12 +269,23 @@ async fn execute(
             (Some(line), _) => (line, Side::New),
             (None, Some(line)) => (line, Side::Old),
             _ => {
-                return Err(invalid(
-                    "File-level reviews have no line to validate for writing.",
-                ))
+                return Err(invalid_position(PositionReason::FileLevelPosition, format!(
+                    "Inline comment {} has no line. File-level comments cannot be used for inline writes.", target.identity.id
+                )))
             }
         };
-        let verified = review_position::verify(&saved.snapshot, &actual.path, line, side)?;
+        let verified = review_position::verify(&saved.snapshot, &actual.path, line, side).map_err(
+            |source| crate::error::GbError::Context {
+                context: format!(
+                    "Cannot verify inline comment {} on PR #{} against the saved comparison {}..{}",
+                    target.identity.id,
+                    request.number,
+                    saved.snapshot.base.as_str(),
+                    saved.snapshot.head.as_str()
+                ),
+                source: Box::new(source),
+            },
+        )?;
         if actual
             .old_line
             .is_some_and(|line| Some(line) != verified.position.old_line)
@@ -282,9 +293,9 @@ async fn execute(
                 .new_line
                 .is_some_and(|line| Some(line) != verified.position.new_line)
         {
-            return Err(invalid(
-                "Displayed review coordinates do not match the saved Git diff.",
-            ));
+            return Err(invalid_position(PositionReason::DisplayPositionMismatch, format!(
+                "The displayed old/new lines for inline comment {} disagree with the saved Git diff. Inspect the PR after any recent push. No comment change was sent.", target.identity.id
+            )));
         }
         position = Some(actual);
         diff = Some(verified.diff);

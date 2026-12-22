@@ -23,6 +23,8 @@ struct ErrorBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<crate::domain::review_write::PositionReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     exit_code: Option<i32>,
@@ -66,6 +68,7 @@ fn runtime_error(error: &error::GbError, secrets: &api::transport::Secrets) -> E
         code: error.code(),
         message,
         cause: error.cause_code(),
+        reason: error.position_reason(),
         status: error.status(),
         exit_code: Some(1),
     }
@@ -90,6 +93,7 @@ pub(crate) fn argument_error(kind: &str, cause: &'static str) {
     print_error_record(ErrorBody {
         code: "invalid_arguments",
         message: format!("Invalid CLI arguments: {kind}. Run `gb <command> --help` for usage."),
+        reason: None,
         cause: Some(cause),
         exit_code: Some(2),
         outcome: None,
