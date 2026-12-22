@@ -815,28 +815,25 @@ fn inline_operations_require_explicit_kind_id_and_web_without_touching_the_netwo
     }
 }
 
-fn identified(env: &GbTestEnv, port: u16, action: &str) -> std::process::Output {
+fn identified_command(env: &GbTestEnv, port: u16, action: &str) -> std::process::Command {
     let mut command = env.repo_api_command(format!("127.0.0.1:{port}/bucket"), "alice/project");
     command
         .env("GB_USER", "alice")
         .env("GB_PASSWORD", "password")
         .args([
-            "--json-errors",
-            "pr",
-            "comment",
-            action,
-            "1",
-            "--kind",
-            "inline",
-            "--id",
-            "1",
-            "--web",
-            "--json",
+            "pr", "comment", action, "1", "--kind", "inline", "--id", "1", "--web",
         ]);
     if action != "delete" {
         command.args(["--body", "new body"]);
     }
-    command.output().unwrap()
+    command
+}
+
+fn identified(env: &GbTestEnv, port: u16, action: &str) -> std::process::Output {
+    identified_command(env, port, action)
+        .args(["--json-errors", "--json"])
+        .output()
+        .unwrap()
 }
 
 #[test]

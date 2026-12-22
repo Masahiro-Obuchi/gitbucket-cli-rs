@@ -11,17 +11,10 @@ fn user(actor: &str) -> ScriptedResponse {
 
 fn submit(env: &GbTestEnv, port: u16, reply: bool) -> std::path::PathBuf {
     let receipt = env.path().join("handoff.json");
-    let host = format!("127.0.0.1:{port}/bucket");
     let mut command = if reply {
-        let mut c = env.repo_api_command(&host, "alice/project");
-        c.current_dir(env.path())
-            .env("GB_USER", "alice")
-            .env("GB_PASSWORD", "password")
-            .args([
-                "pr", "comment", "reply", "1", "--kind", "inline", "--id", "1", "--web", "--body",
-                "new body",
-            ]);
-        c
+        let mut command = identified_command(env, port, "reply");
+        command.current_dir(env.path());
+        command
     } else {
         inline_command(env, port, &[], env.path())
     };
