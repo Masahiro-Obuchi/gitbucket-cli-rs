@@ -116,10 +116,10 @@ pub enum PrCommand {
         /// Compose body in GB_EDITOR, VISUAL, EDITOR or the default editor (terminal only)
         #[arg(long, short = 'e', conflicts_with_all = ["body", "body_file"])]
         editor: bool,
-        /// Add existing label name (repeatable or comma-separated)
+        /// Add existing label name (repeatable or comma-separated, no empty names)
         #[arg(long, value_delimiter = ',')]
         add_label: Vec<String>,
-        /// Remove label name (repeatable or comma-separated)
+        /// Remove label name (repeatable or comma-separated, no empty names)
         #[arg(long, value_delimiter = ',')]
         remove_label: Vec<String>,
         /// Add assignee username (repeatable or comma-separated)
@@ -483,8 +483,8 @@ pub async fn run(
                     number,
                     title,
                     body: super::input::body(body, body_file, editor).await?,
-                    add_labels: super::common::labels::nonempty_label_names(add_label),
-                    remove_labels: super::common::labels::nonempty_label_names(remove_label),
+                    add_labels: add_label,
+                    remove_labels: remove_label,
                     add_assignees: normalize_str_vec(add_assignee),
                     remove_assignees: normalize_str_vec(remove_assignee),
                     state,

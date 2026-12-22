@@ -13,8 +13,15 @@ pub(crate) struct LabelChanges {
 
 impl LabelChanges {
     pub(crate) fn new(target: &'static str, add: Vec<String>, remove: Vec<String>) -> Result<Self> {
-        for name in add.iter().chain(&remove) {
-            validate_label_segment(name)?;
+        for (flag, names) in [("--add-label", &add), ("--remove-label", &remove)] {
+            for name in names {
+                if name.is_empty() {
+                    return Err(GbError::Other(format!(
+                        "Label names must not be empty. Remove empty entries or omit {flag} when no labels are needed."
+                    )));
+                }
+                validate_label_segment(name)?;
+            }
         }
         let add: BTreeSet<_> = add.into_iter().collect();
         let remove = remove
