@@ -545,14 +545,7 @@ pub async fn run(
                     .await
                 }
                 EditCommentKind::Inline => {
-                    let target = ReviewTargetArgs {
-                        number: target.number,
-                        kind: "inline".into(),
-                        id: target.id,
-                        commit: target.commit,
-                        web: target.web,
-                        json: target.json,
-                    };
+                    let target = target.try_into()?;
                     review_write::run(
                         cli_hostname,
                         cli_repo,
@@ -599,7 +592,7 @@ pub async fn run(
                     cli_repo,
                     cli_profile,
                     review_write::Request::identified(
-                        target,
+                        target.try_into()?,
                         review_write::Action::Reply,
                         body,
                         body_file,
@@ -616,7 +609,7 @@ pub async fn run(
                     cli_repo,
                     cli_profile,
                     review_write::Request::identified(
-                        target,
+                        target.try_into()?,
                         review_write::Action::Delete,
                         None,
                         None,
