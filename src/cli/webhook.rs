@@ -2,11 +2,21 @@ use super::common::RepoContext;
 use crate::{
     api::webhook::Hooks,
     error::{GbError, Result},
-    models::webhook::{valid_event, Config, Hook, HookSettings},
+    models::webhook::{valid_event, Config, ContentType, Hook, HookSettings},
     output,
 };
 use clap::{Args, Subcommand};
 use std::io::Read;
+
+impl clap::ValueEnum for ContentType {
+    fn value_variants<'a>() -> &'a [Self] {
+        Self::SUPPORTED
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        (*self != Self::Unsupported).then(|| clap::builder::PossibleValue::new(self.as_str()))
+    }
+}
 
 #[derive(Args)]
 pub struct WebhookArgs {
@@ -52,8 +62,8 @@ enum Command {
         #[arg(long)]
         secret_file: Option<String>,
         /// Encoding for the test payload
-        #[arg(long,value_parser=["json","form"],default_value="json")]
-        content_type: String,
+        #[arg(long, value_enum, default_value_t = ContentType::Json)]
+        content_type: ContentType,
         /// Permit GitBucket Web authentication
         #[arg(long, required = true)]
         web: bool,
@@ -76,8 +86,8 @@ struct Settings {
     #[arg(long, value_delimiter = ',')]
     event: Vec<String>,
     /// Encoding for webhook payloads
-    #[arg(long,value_parser=["json","form"])]
-    content_type: Option<String>,
+    #[arg(long, value_enum)]
+    content_type: Option<ContentType>,
     /// Read a replacement signing secret from a file or - for stdin
     #[arg(long)]
     secret_file: Option<String>,
@@ -147,6 +157,13 @@ impl Settings {
     }
 }
 
+async fn ensure_unchanged(hooks: &Hooks<'_>, original: &Hook, changed: &str) -> Result<()> {
+    if hooks.view(original.id).await? != *original {
+        return Err(invalid(changed));
+    }
+    Ok(())
+}
+
 pub async fn run(
     args: WebhookArgs,
     host: &Option<String>,
@@ -209,7 +226,7 @@ pub async fn run(
                 events: ["push".into()].into(),
                 config: Config {
                     url: url_input(url_file, settings.secret_file.as_deref()).await?,
-                    content_type: "json".into(),
+                    content_type: ContentType::Json,
                 },
             };
             let secret = settings.apply(&mut hook).await?;
@@ -230,9 +247,7 @@ pub async fn run(
                 }
                 original
             } else {
-                if hooks.view(id).await? != original {
-                    return Err(invalid("Webhook changed before update"));
-                }
+                ensure_unchanged(&hooks, &original, "Webhook changed before update").await?;
                 hooks.save(desired, secret, Some(id)).await?
             }
         }
@@ -251,9 +266,7 @@ pub async fn run(
                     return Err(invalid("Deletion cancelled"));
                 }
             }
-            if hooks.view(id).await? != hook {
-                return Err(invalid("Webhook changed before deletion"));
-            }
+            ensure_unchanged(&hooks, &hook, "Webhook changed before deletion").await?;
             hooks.delete(id).await?;
             if args.json {
                 return output::print_json(&serde_json::json!({"id":id,"deleted":true}));
@@ -275,7 +288,7 @@ fn print_summary(summary: crate::models::webhook::Summary<'_>) {
         "{}\t{}\t{}\t{}",
         summary.id,
         summary.host,
-        summary.content_type,
+        summary.content_type.as_str(),
         summary.events.iter().cloned().collect::<Vec<_>>().join(",")
     );
 }
