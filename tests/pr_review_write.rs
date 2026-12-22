@@ -866,6 +866,18 @@ fn explicit_id_never_edits_another_author_outdated_or_nonexistent_review() {
     }
 }
 
+fn before_inline_change(base: &str, head: &str, current_body: &str) -> Vec<ScriptedResponse> {
+    vec![
+        get_pr(base, head),
+        get_pr(base, head),
+        html("POST", "/bucket/signin", "200 OK", "")
+            .with_header("set-cookie", "session=test; Path=/"),
+        html("GET", WEB, "200 OK", &page(true, "alice")),
+        html("GET", EDIT, "200 OK", &edit_form(1, current_body)),
+        get_pr(base, head),
+    ]
+}
+
 #[test]
 fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
     for (mode, status) in [
@@ -884,14 +896,8 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
         } else {
             "delete"
         };
-        let mut frames = vec![
-            get_pr(&base, &head),
-            get_pr(&base, &head),
-            html("POST", "/bucket/signin", "200 OK", "")
-                .with_header("set-cookie", "session=test; Path=/"),
-            html("GET", WEB, "200 OK", &page(true, "alice")),
-            html("GET", EDIT, "200 OK", &edit_form(1, "old body")),
-            get_pr(&base, &head),
+        let mut frames = before_inline_change(&base, &head, "old body");
+        frames.extend([
             html(
                 "POST",
                 &format!("/bucket/alice/project/commit_comments/{action}/1"),
@@ -899,7 +905,7 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
                 "{}",
             ),
             html("GET", WEB, "200 OK", &page(action == "edit", "alice")),
-        ];
+        ]);
         frames.push(if action == "edit" {
             html(
                 "GET",
@@ -994,15 +1000,7 @@ fn incomplete_edit_responses_distinguish_direct_rejection_from_uncertain_writes(
         ),
     ] {
         let (env, base, head) = fixture();
-        let mut frames = vec![
-            get_pr(&base, &head),
-            get_pr(&base, &head),
-            html("POST", "/bucket/signin", "200 OK", "")
-                .with_header("set-cookie", "session=test; Path=/"),
-            html("GET", WEB, "200 OK", &page(true, "alice")),
-            old(),
-            get_pr(&base, &head),
-        ];
+        let mut frames = before_inline_change(&base, &head, "old body");
         frames.extend(submission);
         if let Some(body) = readback {
             frames.extend([html("GET", WEB, "200 OK", &page(true, "alice")), body]);
@@ -1037,15 +1035,7 @@ fn incomplete_edit_responses_distinguish_direct_rejection_from_uncertain_writes(
 #[test]
 fn editing_an_already_matching_body_is_read_only() {
     let (env, base, head) = fixture();
-    let frames = with_verified_web_session(vec![
-        get_pr(&base, &head),
-        get_pr(&base, &head),
-        html("POST", "/bucket/signin", "200 OK", "")
-            .with_header("set-cookie", "session=test; Path=/"),
-        html("GET", WEB, "200 OK", &page(true, "alice")),
-        html("GET", EDIT, "200 OK", &edit_form(1, "new body")),
-        get_pr(&base, &head),
-    ]);
+    let frames = with_verified_web_session(before_inline_change(&base, &head, "new body"));
     let (port, server) = spawn_scripted_server(frames);
     let output = identified(&env, port, "edit");
     assert_success(&output);
