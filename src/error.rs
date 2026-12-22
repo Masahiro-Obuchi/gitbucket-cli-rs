@@ -31,7 +31,7 @@ pub enum GbError {
     },
     #[error("Inline review write unavailable: {message}")]
     ReviewPosition {
-        reason: &'static str,
+        reason: crate::domain::review_write::PositionReason,
         message: String,
     },
     #[error("Review comments unavailable: {message}")]
@@ -222,9 +222,9 @@ impl GbError {
     }
 
     /// Preserve the specific position diagnostic through contextual wrappers.
-    pub fn position_reason(&self) -> Option<&'static str> {
+    pub fn position_reason(&self) -> Option<crate::domain::review_write::PositionReason> {
         if let Self::ReviewPosition { reason, .. } = self {
-            return Some(reason);
+            return Some(*reason);
         }
         let source = std::error::Error::source(self)?;
         source

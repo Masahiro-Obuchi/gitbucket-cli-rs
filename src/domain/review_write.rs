@@ -42,7 +42,17 @@ pub(crate) fn invalid(message: impl Into<String>) -> GbError {
     }
 }
 
-pub(crate) fn invalid_position(reason: &'static str, message: impl Into<String>) -> GbError {
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PositionReason {
+    OutdatedPosition,
+    FileLevelPosition,
+    FileNotInDiff,
+    LineNotInDiff,
+    DisplayPositionMismatch,
+}
+
+pub(crate) fn invalid_position(reason: PositionReason, message: impl Into<String>) -> GbError {
     GbError::ReviewPosition {
         reason,
         message: message.into(),

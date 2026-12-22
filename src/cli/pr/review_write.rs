@@ -179,7 +179,7 @@ pub(super) async fn run(
             (Some(line), _) => (line, Side::New),
             (None, Some(line)) => (line, Side::Old),
             _ => {
-                return Err(invalid_position("file_level_position", format!(
+                return Err(invalid_position(PositionReason::FileLevelPosition, format!(
                     "Inline comment {} has no line. File-level comments cannot be used for inline writes.", target.identity.id
                 )))
             }
@@ -203,7 +203,7 @@ pub(super) async fn run(
                 .new_line
                 .is_some_and(|line| Some(line) != verified.position.new_line)
         {
-            return Err(invalid_position("display_position_mismatch", format!(
+            return Err(invalid_position(PositionReason::DisplayPositionMismatch, format!(
                 "The displayed old/new lines for inline comment {} disagree with the saved Git diff. Inspect the PR after any recent push. No comment change was sent.", target.identity.id
             )));
         }

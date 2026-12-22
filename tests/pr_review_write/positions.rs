@@ -18,10 +18,13 @@ fn replies_explain_unusable_display_positions_without_posting() {
         ("oldline=\"1\"", "line_not_in_diff"),
         ("oldline=\"1\" newline=\"1\"", "display_position_mismatch"),
         ("", "file_level_position"),
+        ("missing file", "file_not_in_diff"),
         ("outdated", "outdated_position"),
     ] {
         let conversation = if line == "outdated" {
             visible.replace("commit-comment-box inline-comment", "commit-comment-box")
+        } else if line == "missing file" {
+            visible.replace("new file.txt", "absent.txt")
         } else {
             visible.replace("newline=\"1\"", line)
         };

@@ -85,7 +85,7 @@ impl Writer<'_> {
         if row.position.commit_id.as_deref() != Some(self.snapshot.head.as_str())
             || row.position.outdated != Some(false)
         {
-            return Err(invalid_position("outdated_position", format!("Inline comment {} is outdated. Inspect the current PR diff before choosing a new target.", row.identity.id)));
+            return Err(invalid_position(PositionReason::OutdatedPosition, format!("Inline comment {} is outdated. Inspect the current PR diff before choosing a new target.", row.identity.id)));
         }
         let position = InlinePosition {
             path: row
