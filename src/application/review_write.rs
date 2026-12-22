@@ -184,7 +184,7 @@ impl Writer<'_> {
             };
             return Err(GbError::ReviewWrite {
                 cause,
-                message: format!("Could not uniquely confirm the submitted review. {reason}"),
+                message: format!("Could not identify a unique matching review. {reason}"),
             });
         }
         let row = candidates.remove(0);
@@ -192,7 +192,7 @@ impl Writer<'_> {
             if row.thread.as_ref().map(|t| &t.id) != parent.thread.as_ref().map(|t| &t.id)
                 || row.thread.is_none()
             {
-                return Err(invalid(format!("Review {} was submitted, but the server did not confirm the selected position group. Do not repost; inspect the PR.",row.identity)));
+                return Err(invalid(format!("Found review {}, but could not verify the selected position group. Posting again may create a duplicate comment. Inspect the PR first.", row.identity)));
             }
         }
         self.check_snapshot().await?;

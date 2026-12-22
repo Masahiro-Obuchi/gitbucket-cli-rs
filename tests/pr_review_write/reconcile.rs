@@ -9,27 +9,99 @@ fn user(actor: &str) -> ScriptedResponse {
     )
 }
 
+fn submit(env: &GbTestEnv, port: u16, reply: bool) -> std::path::PathBuf {
+    let receipt = env.path().join("handoff.json");
+    let mut command = if reply {
+        let mut command = identified_command(env, port, "reply");
+        command.current_dir(env.path());
+        command
+    } else {
+        inline_command(env, port, &[], env.path())
+    };
+    assert_success(
+        &command
+            .args(["--request-id", "private-request", "--receipt-out"])
+            .arg(&receipt)
+            .output()
+            .unwrap(),
+    );
+    receipt
+}
+
+fn reconcile(
+    receiver: &GbTestEnv,
+    port: u16,
+    repo: &str,
+    receipt: &std::path::Path,
+) -> std::process::Output {
+    let host = format!("127.0.0.1:{port}/bucket");
+    receiver
+        .repo_api_command(&host, repo)
+        .current_dir(receiver.path())
+        .env("GB_WEB_COOKIE", "session=receiver")
+        .args([
+            "--json-errors",
+            "pr",
+            "comment",
+            "reconcile",
+            "1",
+            "--json",
+            "--receipt",
+        ])
+        .arg(receipt)
+        .arg("--body-file")
+        .arg(receiver.path().join("body"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn portable_reply_receipt_rejects_different_position_group() {
+    let (env, base, head) = fixture();
+    let (mut frames, _) = reply_script(&base, &head, "alice");
+    let start = frames.len();
+    let parent = review_panel(1, &fragment());
+    let split = page(true, "alice").replace(
+        &parent,
+        &format!("{parent}{}", review_panel(2, &fragment_with_id(2))),
+    );
+    frames.extend([
+        get_pr(&base, &head),
+        user("alice"),
+        html("GET", WEB, "200 OK", &split),
+        html("GET", &edit_url(2), "200 OK", &edit_form(2, "new body")),
+    ]);
+    let (port, server) = spawn_scripted_server(frames);
+    let receipt = submit(&env, port, true);
+    let receiver = GbTestEnv::new();
+    fs::write(receiver.path().join("body"), "new body").unwrap();
+    let output = reconcile(&receiver, port, "alice/project", &receipt);
+    assert_failure(&output);
+    let record: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let error = &record["error"];
+    assert_eq!(error["cause"], "invalid_write_target");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("could not verify the selected position group"));
+    assert!(message.contains("duplicate comment"));
+    assert!(message.contains("posted no comment and created no local reservation"));
+    assert!(!message.contains("was submitted"));
+    assert_eq!(fs::read_dir(receiver.path()).unwrap().count(), 1);
+    assert!(server.join().unwrap()[start..]
+        .iter()
+        .all(|r| r.method == "GET"));
+}
+
 #[test]
 fn portable_receipt_checks_only_with_get() {
     for reply in [false, true] {
         let (env, base, head) = fixture();
-        let mut frames = script(&base, &head, "success");
+        let (mut frames, after) = if reply {
+            reply_script(&base, &head, "alice")
+        } else {
+            (script(&base, &head, "success"), page(true, "alice"))
+        };
         let id = if reply { 2 } else { 1 };
-        let mut after = page(true, "alice");
-        let mut raw = EDIT.to_owned();
-        if reply {
-            let second = fragment()
-                .replace("discussion_r1", "discussion_r2")
-                .replace("commit-comment-1", "commit-comment-2")
-                .replace("commit-commentContent-1", "commit-commentContent-2");
-            after = after.replace(&fragment(), &format!("{}{second}", fragment()));
-            raw = EDIT.replace("/1?", "/2?");
-            let n = frames.len();
-            frames[n - 7].body = page(true, "alice");
-            frames[n - 4].body = second;
-            frames[n - 3].body = after.clone();
-            frames[n - 2] = html("GET", &raw, "200 OK", &edit_form(id, "new body"));
-        }
+        let raw = edit_url(id);
         let start = frames.len();
         let pr = || get_pr(&base, &head);
         let list = || html("GET", WEB, "200 OK", &after);
@@ -60,10 +132,7 @@ fn portable_receipt_checks_only_with_get() {
             html("GET", PR, "403 Forbidden", ""),
         ]);
         if !reply {
-            let third = fragment()
-                .replace("discussion_r1", "discussion_r3")
-                .replace("commit-comment-1", "commit-comment-3")
-                .replace("commit-commentContent-1", "commit-commentContent-3");
+            let third = fragment_with_id(3);
             let ambiguous = after.replace(&fragment(), &format!("{}{third}", fragment()));
             frames.extend([
                 pr(),
@@ -73,37 +142,11 @@ fn portable_receipt_checks_only_with_get() {
                 user("alice"),
                 html("GET", WEB, "200 OK", &ambiguous),
                 edit(),
-                html(
-                    "GET",
-                    &EDIT.replace("/1?", "/3?"),
-                    "200 OK",
-                    &edit_form(3, "new body"),
-                ),
+                html("GET", &edit_url(3), "200 OK", &edit_form(3, "new body")),
             ]);
         }
         let (port, server) = spawn_scripted_server(frames);
-        let receipt = env.path().join("handoff.json");
-        let host = format!("127.0.0.1:{port}/bucket");
-        let mut command = if reply {
-            let mut c = env.repo_api_command(&host, "alice/project");
-            c.current_dir(env.path())
-                .env("GB_USER", "alice")
-                .env("GB_PASSWORD", "password")
-                .args([
-                    "pr", "comment", "reply", "1", "--kind", "inline", "--id", "1", "--web",
-                    "--body", "new body",
-                ]);
-            c
-        } else {
-            inline_command(&env, port, &[], env.path())
-        };
-        assert_success(
-            &command
-                .args(["--request-id", "private-request", "--receipt-out"])
-                .arg(&receipt)
-                .output()
-                .unwrap(),
-        );
+        let receipt = submit(&env, port, reply);
         let bytes = fs::read_to_string(&receipt).unwrap();
         for secret in [
             "private-request",
@@ -117,26 +160,7 @@ fn portable_receipt_checks_only_with_get() {
         let receiver = GbTestEnv::new();
         let body = receiver.path().join("body");
         fs::write(&body, "new body\r\n").unwrap();
-        let run = |repo: &str| {
-            receiver
-                .repo_api_command(&host, repo)
-                .current_dir(receiver.path())
-                .env("GB_WEB_COOKIE", "session=receiver")
-                .args([
-                    "--json-errors",
-                    "pr",
-                    "comment",
-                    "reconcile",
-                    "1",
-                    "--json",
-                    "--receipt",
-                ])
-                .arg(&receipt)
-                .arg("--body-file")
-                .arg(&body)
-                .output()
-                .unwrap()
-        };
+        let run = |repo: &str| reconcile(&receiver, port, repo, &receipt);
         let result = run("alice/project");
         assert_success(&result);
         assert_eq!(
@@ -157,6 +181,7 @@ fn portable_receipt_checks_only_with_get() {
                 "{error}"
             );
             assert!(!message.contains("intent is reserved"));
+            assert!(!message.contains("was submitted"), "{message}");
             error.clone()
         };
         let target = failure("alice/other");
