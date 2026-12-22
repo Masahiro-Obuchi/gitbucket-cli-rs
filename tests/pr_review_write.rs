@@ -868,12 +868,15 @@ fn explicit_id_never_edits_another_author_outdated_or_nonexistent_review() {
 
 #[test]
 fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
-    for mode in [
-        "edit",
-        "edit-wrong-body",
-        "edit-denied",
-        "delete",
-        "delete-denied-readback",
+    for (mode, status) in [
+        ("edit", "200 OK"),
+        ("edit-wrong-body", "200 OK"),
+        ("edit-denied", "403 Forbidden"),
+        ("edit-denied", "405 Method Not Allowed"),
+        ("edit-denied", "413 Content Too Large"),
+        ("edit-denied", "415 Unsupported Media Type"),
+        ("delete", "200 OK"),
+        ("delete-denied-readback", "200 OK"),
     ] {
         let (env, base, head) = fixture();
         let action = if mode.starts_with("edit") {
@@ -892,11 +895,7 @@ fn edit_confirms_raw_markdown_and_delete_requires_both_absence_and_404() {
             html(
                 "POST",
                 &format!("/bucket/alice/project/commit_comments/{action}/1"),
-                if mode == "edit-denied" {
-                    "403 Forbidden"
-                } else {
-                    "200 OK"
-                },
+                status,
                 "{}",
             ),
             html("GET", WEB, "200 OK", &page(action == "edit", "alice")),

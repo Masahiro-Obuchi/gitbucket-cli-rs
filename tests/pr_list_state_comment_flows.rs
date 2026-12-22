@@ -360,25 +360,119 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
         )
     };
     let desired = " Edited\n";
-    for case in [
-        "success",
-        "noop",
-        "wrong user",
-        "absent",
-        "duplicate",
-        "missing after patch",
-        "preflight denied",
-        "changed",
-        "vanished",
-        "patch denied",
-        "patch timeout",
-        "unknown",
-        "wrong body",
-        "changed author",
-        "lost response",
-        "read failure",
-        "both failed",
+    const PATCH: &str = "PATCH /api/v3/repos/alice/project/issues/comments/12 HTTP/1.1";
+    let original = || list("alice", "old");
+    let saved = || list("alice", desired);
+    let absent = || ScriptedResponse::json(LIST, "200 OK", "[]");
+    let denied = || ScriptedResponse::json(LIST, "403 Forbidden", "{}");
+    let patch =
+        |status| ScriptedResponse::json(PATCH, status, r#"{"id":12,"user":{"login":"alice"}}"#);
+    let edit = |status, readback| vec![original(), original(), patch(status), readback];
+    let preflight = |cause| Some(("preflight", "not_attempted", Some(cause), None));
+    let uncertain = |status| Some(("verification", "unverified", None, status));
+    let rejected = |status| Some(("submission", "failed", None, Some(status)));
+    let duplicate = ScriptedResponse::json(
+        LIST,
+        "200 OK",
+        r#"[{"id":12,"user":{"login":"alice"},"body":"old"},{"id":12,"user":{"login":"bob"},"body":"other"}]"#,
+    );
+    let unknown = ScriptedResponse::json(LIST, "200 OK", r#"[{"id":12,"body":"old"}]"#);
+    let mut cases = vec![
+        ("success", edit("200 OK", saved()), None),
+        ("noop", vec![saved(), saved()], None),
+        (
+            "wrong user",
+            vec![list("bob", "old")],
+            preflight("discussion_author_unverified"),
+        ),
+        (
+            "unknown",
+            vec![unknown],
+            preflight("discussion_author_unverified"),
+        ),
+        (
+            "absent",
+            vec![absent()],
+            preflight("discussion_comment_not_found"),
+        ),
+        (
+            "duplicate",
+            vec![duplicate],
+            preflight("discussion_comment_ambiguous"),
+        ),
+        (
+            "preflight denied",
+            vec![denied()],
+            Some(("preflight", "not_attempted", None, Some(403))),
+        ),
+        (
+            "changed",
+            vec![original(), list("alice", "concurrent")],
+            preflight("discussion_comment_changed"),
+        ),
+        (
+            "vanished",
+            vec![original(), absent()],
+            preflight("discussion_comment_not_found"),
+        ),
+        (
+            "missing after patch",
+            edit("200 OK", absent()),
+            uncertain(None),
+        ),
+        (
+            "wrong body",
+            edit("200 OK", list("alice", "Edited")),
+            uncertain(None),
+        ),
+        (
+            "changed author",
+            edit("200 OK", list("bob", desired)),
+            uncertain(None),
+        ),
+        (
+            "read failure",
+            edit("200 OK", denied()),
+            uncertain(Some(403)),
+        ),
+        (
+            "patch timeout",
+            edit("408 Request Timeout", original()),
+            uncertain(Some(408)),
+        ),
+        ("gateway failure", edit("502 Bad Gateway", saved()), None),
+        (
+            "both failed",
+            edit("502 Bad Gateway", denied()),
+            uncertain(Some(502)),
+        ),
+        (
+            "unreadable response",
+            vec![
+                original(),
+                original(),
+                ScriptedResponse::json(PATCH, "200 OK", "{"),
+                saved(),
+            ],
+            None,
+        ),
+    ];
+    // A concurrent writer could save the desired body. A rejection ends the
+    // operation before any readback can override the server's decision.
+    for (code, status) in [
+        (403, "403 Forbidden"),
+        (405, "405 Method Not Allowed"),
+        (413, "413 Content Too Large"),
+        (415, "415 Unsupported Media Type"),
     ] {
+        cases.push((
+            status,
+            vec![original(), original(), patch(status)],
+            rejected(code),
+        ));
+    }
+    for (case, responses, expected) in cases {
+        let sent = responses.iter().any(|r| r.expected_request_line == PATCH);
         let env = GbTestEnv::new();
         let mut frames = vec![
             pr(5),
@@ -388,51 +482,7 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
                 r#"{"login":"alice"}"#,
             ),
         ];
-        match case {
-            "wrong user" => frames.push(list("bob", "old")),
-            "absent" => frames.push(ScriptedResponse::json(LIST, "200 OK", "[]")),
-            "duplicate" => frames.push(ScriptedResponse::json(LIST, "200 OK",
-                r#"[{"id":12,"user":{"login":"alice"},"body":"old"},{"id":12,"user":{"login":"bob"},"body":"other"}]"#)),
-            "preflight denied" => frames.push(ScriptedResponse::json(LIST, "403 Forbidden", "{}")),
-            "changed" => frames.extend([list("alice", "old"), list("alice", "concurrent")]),
-            "vanished" => frames.extend([
-                list("alice", "old"),
-                ScriptedResponse::json(LIST, "200 OK", "[]"),
-            ]),
-            "unknown" => frames.push(ScriptedResponse::json(
-                LIST,
-                "200 OK",
-                r#"[{"id":12,"body":"old"}]"#,
-            )),
-            "noop" => frames.extend([list("alice", desired), list("alice", desired)]),
-            _ => {
-                frames.extend([list("alice", "old"), list("alice", "old")]);
-                let status = if case == "patch denied" {
-                    "403 Forbidden"
-                } else if case == "patch timeout" {
-                    "408 Request Timeout"
-                } else if matches!(case, "lost response" | "both failed") {
-                    "502 Bad Gateway"
-                } else {
-                    "200 OK"
-                };
-                frames.push(ScriptedResponse::json(
-                    "PATCH /api/v3/repos/alice/project/issues/comments/12 HTTP/1.1",
-                    status,
-                    r#"{"id":12,"user":{"login":"alice"}}"#,
-                ));
-                frames.push(match case {
-                    "missing after patch" => ScriptedResponse::json(LIST, "200 OK", "[]"),
-                    "patch denied" | "patch timeout" => list("alice", "old"),
-                    "wrong body" => list("alice", "Edited"),
-                    "changed author" => list("bob", desired),
-                    "read failure" | "both failed" => {
-                        ScriptedResponse::json(LIST, "403 Forbidden", "{}")
-                    }
-                    _ => list("alice", desired),
-                });
-            }
-        }
+        frames.extend(responses);
         let (port, server) = spawn_scripted_server(frames);
         let output = env
             .repo_api_command(format!("127.0.0.1:{port}"), "alice/project")
@@ -453,17 +503,6 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
             .output()
             .unwrap();
         let requests = server.join().unwrap();
-        let sent = !matches!(
-            case,
-            "noop"
-                | "wrong user"
-                | "absent"
-                | "unknown"
-                | "duplicate"
-                | "preflight denied"
-                | "changed"
-                | "vanished"
-        );
         assert_eq!(
             requests.iter().filter(|r| r.method == "PATCH").count(),
             usize::from(sent),
@@ -475,7 +514,19 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
                 desired
             );
         }
-        if matches!(case, "success" | "noop" | "lost response") {
+        if let Some((phase, outcome, cause, status)) = expected {
+            assert!(!output.status.success(), "{case}");
+            let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
+            let err = &error["error"];
+            assert_eq!(err["phase"], phase, "{case}: {error}");
+            assert_eq!(err["outcome"], outcome, "{case}: {error}");
+            if let Some(cause) = cause {
+                assert_eq!(err["cause"], cause, "{case}: {error}");
+            }
+            if let Some(status) = status {
+                assert_eq!(err["status"], status, "{case}: {error}");
+            }
+        } else {
             assert!(
                 output.status.success(),
                 "{case}: {}",
@@ -488,33 +539,6 @@ fn discussion_edit_verifies_membership_author_and_exact_saved_body() {
                     "author":"alice","kind":"discussion","body":desired,"verification":{"target":true,"author":true,"body":true}
                 })
             );
-        } else {
-            assert!(!output.status.success(), "{case}");
-            let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
-            let err = &error["error"];
-            if !sent {
-                assert_eq!(err["outcome"], "not_attempted", "{case}: {error}");
-                assert_eq!(err["phase"], "preflight");
-                if matches!(case, "absent" | "vanished") {
-                    assert_eq!(err["cause"], "discussion_comment_not_found");
-                }
-                if case == "duplicate" {
-                    assert_eq!(err["cause"], "discussion_comment_ambiguous");
-                }
-                if case == "preflight denied" {
-                    assert_eq!(err["status"], 403);
-                }
-            } else if case == "patch denied" {
-                assert_eq!(err["outcome"], "failed");
-                assert_eq!(err["phase"], "submission");
-                assert_eq!(err["status"], 403);
-            } else {
-                assert_eq!(err["phase"], "verification");
-                assert_eq!(error["error"]["outcome"], "unverified", "{error}");
-                if case == "both failed" {
-                    assert_eq!(error["error"]["status"], 502, "{error}");
-                }
-            }
         }
     }
 }

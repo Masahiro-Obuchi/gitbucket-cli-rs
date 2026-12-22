@@ -171,7 +171,7 @@ impl GbError {
             self,
             Self::Auth(_)
                 | Self::Api {
-                    status: 400 | 401 | 403 | 404 | 422,
+                    status: 400 | 401 | 403 | 404 | 405 | 413 | 415 | 422,
                     ..
                 }
         )

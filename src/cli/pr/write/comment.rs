@@ -136,24 +136,14 @@ pub(in crate::cli::pr) async fn edit_discussion(
                 &CreateComment { body: body.clone() },
             )
             .await;
-        let saved = discussion_body(&ctx, number, id, &author).await;
-        if !matches!(&saved, Ok(value) if value == &body) {
-            let submission_error = match update {
-                Err(error) if error.is_edit_rejection() => {
-                    return Err(error.edit_error(EditPhase::Submission))
-                }
-                other => other.err(),
-            };
-            let context = format!("Cannot verify saved body for discussion comment {id} on PR #{number}. Inspect it before retrying.");
-            let source = match submission_error.or_else(|| saved.err()) {
-                Some(source) => GbError::Context {
-                    context,
-                    source: Box::new(source),
-                },
-                None => GbError::Other(context),
-            };
-            return Err(source.edit_error(EditPhase::Verification));
-        }
+        verify_discussion_edit(
+            number,
+            id,
+            &body,
+            update,
+            discussion_body(&ctx, number, id, &author),
+        )
+        .await?;
     }
     if target.json {
         return output::print_json(&serde_json::json!({
@@ -164,4 +154,68 @@ pub(in crate::cli::pr) async fn edit_discussion(
     }
     println!("✓ Verified discussion comment {id} on PR #{number}");
     Ok(())
+}
+
+async fn verify_discussion_edit(
+    number: u64,
+    id: u64,
+    body: &str,
+    update: Result<Comment>,
+    readback: impl std::future::Future<Output = Result<String>>,
+) -> Result<()> {
+    let submission_error = match update {
+        Err(error) if error.is_edit_rejection() => {
+            return Err(error.edit_error(EditPhase::Submission))
+        }
+        other => other.err(),
+    };
+    let saved = readback.await;
+    if !matches!(&saved, Ok(value) if value == body) {
+        let context = format!("Cannot verify saved body for discussion comment {id} on PR #{number}. Inspect it before retrying.");
+        let source = match submission_error.or_else(|| saved.err()) {
+            Some(source) => GbError::Context {
+                context,
+                source: Box::new(source),
+            },
+            None => GbError::Other(context),
+        };
+        return Err(source.edit_error(EditPhase::Verification));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn explicit_rejection_takes_precedence_over_concurrent_edits() {
+        for saved in ["original", "requested"] {
+            let rejection = GbError::Api {
+                status: 403,
+                message: "denied".into(),
+            };
+            let mut read = false;
+            let error = verify_discussion_edit(5, 12, "requested", Err(rejection), async {
+                read = true;
+                Ok(saved.to_owned())
+            })
+            .await
+            .unwrap_err();
+            assert!(!read);
+            assert_eq!(error.status(), Some(403));
+            assert_eq!(error.outcome(), Some("failed"));
+            assert!(matches!(error.edit_phase(), Some(EditPhase::Submission)));
+        }
+    }
+
+    #[tokio::test]
+    async fn lost_response_can_be_confirmed_by_readback() {
+        let lost = GbError::Io(std::io::ErrorKind::UnexpectedEof.into());
+        verify_discussion_edit(5, 12, "requested", Err(lost), async {
+            Ok("requested".to_owned())
+        })
+        .await
+        .unwrap();
+    }
 }
